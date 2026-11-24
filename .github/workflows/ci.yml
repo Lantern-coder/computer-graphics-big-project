@@ -47,9 +47,9 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-      - name: 安装 cadquery
+      - name: 安装 cadquery 与测试依赖
         run: |
-          pip install -r requirements.txt
+          pip install -r requirements.txt pytest
           pip install -e . --no-deps
       - name: 环境自检
         run: python scripts/verify_env.py
