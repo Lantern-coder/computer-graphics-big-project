@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>说一句，长出一个承重结构</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="dot"></span>
+        <strong>structgen</strong>
+        <span class="sub">别人生成模型，我们生成结构</span>
+      </div>
+      <div class="status" id="status">检查后端…</div>
+    </header>
+
+    <main class="layout">
+      <section class="chat pane">
+        <div class="pane-title">对话</div>
+        <div id="messages" class="messages">
+          <div class="msg bot">
+            说一句你要的东西和约束。例：<br />
+            「做一张 1.2 米长、0.6 米深、承重 30 公斤、四条腿、极简风原木餐桌」
+          </div>
+        </div>
+        <div class="examples" id="examples"></div>
+        <form id="composer" class="composer">
+          <textarea id="prompt" rows="2" placeholder="一句话描述结构、尺寸与承重…"></textarea>
+          <div class="composer-actions">
+            <label class="chk"><input type="checkbox" id="optimize" checked /> 拓扑优化</label>
+            <button type="submit" id="send">生成</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="viewer pane">
+        <div class="pane-title">
+          3D 预览
+          <div class="tabs" id="tabs">
+            <button data-view="model" class="active">模型</button>
+            <button data-view="stress">挠度云图</button>
+            <button data-view="density">材料分布</button>
+          </div>
+        </div>
+        <div id="canvas" class="canvas"></div>
+        <div id="overlay" class="overlay hidden"></div>
+        <div class="metrics" id="metrics"></div>
+      </section>
+
+      <section class="panel pane">
+        <div class="pane-title">参数与校验</div>
+        <div class="panel-body" id="panel">
+          <p class="muted">生成后这里显示：LLM 解析出的参数、生成的代码、校验结果、力学结论。</p>
+        </div>
+      </section>
+    </main>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
