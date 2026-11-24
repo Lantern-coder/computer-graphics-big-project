@@ -1,0 +1,30 @@
+# 全局默认配置
+geometry:
+  backend: auto          # auto | cadquery | trimesh
+  stl_tolerance_mm: 0.15  # 曲面细分线性公差
+  stl_angular_tolerance: 0.2
+  sandbox_timeout_s: 45
+
+analysis:
+  backend: beam          # beam | voxel | colormap-only
+  grid: [161, 81]        # 云图网格分辨率
+
+optimize:
+  enabled: true
+  backend: simp25d       # simp25d | heuristic
+  nelx: 80
+  nely: 40
+  volume_fraction: 0.5
+  iterations: 30
+  penal: 3.0
+  filter_radius: 1.5
+
+llm:
+  provider: openai-compatible
+  temperature: 0.0
+  max_repair_rounds: 3
+  require_clarify_on_conflict: true
+
+run:
+  root: runs
+  keep_bundle_files: ["params.json", "model.stl", "model.glb", "report.json", "trace.jsonl"]

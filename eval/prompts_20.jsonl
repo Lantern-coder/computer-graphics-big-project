@@ -1,0 +1,20 @@
+{"id": "T01", "category": "normal", "expect": "ok", "prompt": "做一张 1.2 米长、0.6 米深、承重 30 公斤、四条腿、极简风原木餐桌"}
+{"id": "T02", "category": "normal", "expect": "ok", "prompt": "做一个 1.4 米长、0.7 米深、0.75 米高、承重 50 公斤的实木书桌"}
+{"id": "T03", "category": "normal", "expect": "ok", "prompt": "做一张 1.8 米长、0.8 米深、六条腿、承重 60 公斤的餐桌"}
+{"id": "T04", "category": "normal", "expect": "ok", "prompt": "做一张 0.5 米长、0.5 米深、0.4 米高的小边桌，承重 20 公斤"}
+{"id": "T05", "category": "normal", "expect": "ok", "prompt": "做一张 1.6 米长、0.45 米深、1.05 米高、承重 80 公斤的吧台桌"}
+{"id": "T06", "category": "normal", "expect": "ok", "prompt": "做一把 0.45 米座高、座面 0.42 米见方、承重 100 公斤的餐椅"}
+{"id": "T07", "category": "normal", "expect": "ok", "prompt": "做一个 0.35 米高、承重 120 公斤的木凳，不要靠背"}
+{"id": "T08", "category": "normal", "expect": "ok", "prompt": "做一把带 0.5 米高靠背的书桌椅，座高 0.45 米，承重 90 公斤"}
+{"id": "T09", "category": "normal", "expect": "ok", "prompt": "架一座 1.5 米跨度、0.3 米宽、承重 100 公斤的桥"}
+{"id": "T10", "category": "normal", "expect": "ok", "prompt": "架一座 3 米跨度、0.5 米宽、承重 200 公斤的铝合金桥"}
+{"id": "T11", "category": "normal", "expect": "ok", "prompt": "做一个 0.8 米宽、0.3 米深、1.5 米高、4 层、承重 60 公斤的置物架"}
+{"id": "T12", "category": "normal", "expect": "ok", "prompt": "做一个 2 米高、5 层、承重 40 公斤的书架"}
+{"id": "T13", "category": "normal", "expect": "ok", "prompt": "做一个 0.4 米长、0.3 米深、承重 10 公斤的 PLA 打印小桌"}
+{"id": "V01", "category": "vague", "expect": "clarify", "prompt": "帮我做一张桌子"}
+{"id": "V02", "category": "vague", "expect": "clarify", "prompt": "帮我做个能承重的东西"}
+{"id": "V03", "category": "vague", "expect": "clarify", "prompt": "要个架子，结实点"}
+{"id": "V04", "category": "vague", "expect": "clarify", "prompt": "做把椅子，舒服一点的"}
+{"id": "V05", "category": "vague", "expect": "clarify", "prompt": "搭一座桥"}
+{"id": "C01", "category": "contradictory", "expect": "clarify", "prompt": "做一张 1.2 米长、三条腿但要极稳的餐桌，承重 30 公斤"}
+{"id": "C02", "category": "contradictory", "expect": "clarify", "prompt": "做一张 1.2 米长、0.6 米深、10 毫米厚的松木桌，承重 500 公斤"}
