@@ -1,0 +1,10 @@
+# 提示词版本登记：改动提示词必须升版本号，评测结果按版本归档
+parse:
+  version: v1
+  file: src/structgen/llm/prompts/parse.md
+repair:
+  version: v1
+  file: src/structgen/llm/prompts/repair.md
+explain:
+  version: v1
+  file: src/structgen/llm/prompts/explain.md
