@@ -1,0 +1,127 @@
+"""2.5D 优化：面板平面 SIMP → 阈值 → 按厚度挤出 → 减重与刚度对照。
+
+对外结论只报两组数：质量下降比例、最大挠度变化比例。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from structgen import load_config
+from structgen.materials import get_material
+from structgen.optimize.simp2d import simp
+from structgen.schema import BridgeSpec, ChairSpec, ShelfSpec, SpecModel, TableSpec
+
+
+def panel_of(spec: SpecModel) -> tuple[float, float, float, str]:
+    """取"承载面板"的平面尺寸与厚度。"""
+    if isinstance(spec, TableSpec):
+        return spec.span_mm, spec.depth_mm, spec.top_thickness_mm, "桌面板"
+    if isinstance(spec, ChairSpec):
+        return spec.seat_width_mm, spec.seat_depth_mm, spec.seat_thickness_mm, "座面板"
+    if isinstance(spec, BridgeSpec):
+        return spec.span_mm, spec.width_mm, spec.deck_thickness_mm, "桥面板"
+    if isinstance(spec, ShelfSpec):
+        return spec.width_mm, spec.depth_mm, spec.board_thickness_mm, "层板"
+    return 1000.0, 500.0, 20.0, "面板"
+
+
+def _save_density_png(density: np.ndarray, path: Path, title: str) -> str:
+    import matplotlib
+
+    matplotlib.use("Agg")
+    matplotlib.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "Noto Sans CJK SC", "DejaVu Sans"]
+    matplotlib.rcParams["axes.unicode_minus"] = False
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots(figsize=(7.2, 3.6), dpi=120)
+    im = ax.imshow(density, origin="lower", cmap="gray_r", aspect="auto")
+    ax.set_title(title)
+    ax.set_xlabel("x / 单元")
+    ax.set_ylabel("y / 单元")
+    fig.colorbar(im, ax=ax, label="材料密度")
+    fig.tight_layout()
+    fig.savefig(path)
+    plt.close(fig)
+    return str(path)
+
+
+def optimize(
+    spec: SpecModel,
+    analysis: dict[str, Any],
+    out_dir: Path | str,
+    mass_total_g: float = 0.0,
+) -> dict[str, Any]:
+    cfg = load_config().get("optimize", {})
+    nelx = int(cfg.get("nelx", 80))
+    nely = int(cfg.get("nely", 40))
+    volfrac = float(cfg.get("volume_fraction", 0.5))
+    iters = int(cfg.get("iterations", 30))
+    penal = float(cfg.get("penal", 3.0))
+    rmin = float(cfg.get("filter_radius", 1.5))
+
+    a, b, t, label = panel_of(spec)
+    rho = get_material(spec.material.value).rho_g_mm3
+    panel_volume = a * b * t
+    panel_mass = panel_volume * rho
+
+    base = simp(nelx, nely, volfrac=1.0, penal=penal, rmin=rmin, maxiter=1)
+    opt = simp(nelx, nely, volfrac=volfrac, penal=penal, rmin=rmin, maxiter=iters)
+
+    disp0 = max(base["max_disp"], 1e-12)
+    disp1 = opt["max_disp"]
+    ratio = disp1 / disp0
+
+    # 挤出厚度是可调设计变量：板弯曲刚度 ∝ t³，
+    # 因此按 (ratio / 允许增幅)^(1/3) 加厚，把挠度守回 +10% 以内。
+    allowed_ratio = 1.10
+    lambda_t = 1.0 if ratio <= allowed_ratio else min((ratio / allowed_ratio) ** (1.0 / 3.0), 1.35)
+    thickness_after = t * lambda_t
+    residual_ratio = ratio / lambda_t ** 3
+
+    mass_after_panel = panel_mass * opt["volume_fraction_actual"] * lambda_t
+    mass_reduction = 1.0 - mass_after_panel / max(panel_mass, 1e-12)
+    delta_before = float(analysis.get("max_deflection_mm", 0.0))
+    delta_after = delta_before * residual_ratio if delta_before > 0 else 0.0
+    total_after = mass_total_g - (panel_mass - mass_after_panel)
+
+    out = Path(out_dir) / "optimize"
+    out.mkdir(parents=True, exist_ok=True)
+    png = _save_density_png(opt["density"], out / "density.png", f"{label} SIMP 材料分布（体积分数 {volfrac:.2f}）")
+
+    thr = 0.5
+    filled = float((opt["density"] > thr).mean())
+    return {
+        "backend": "simp25d",
+        "panel": label,
+        "domain_mm": [a, b],
+        "thickness_mm": t,
+        "thickness_after_mm": round(thickness_after, 1),
+        "thickness_scale": round(lambda_t, 3),
+        "nelx": nelx,
+        "nely": nely,
+        "iterations": iters,
+        "volume_fraction_target": volfrac,
+        "volume_fraction_actual": opt["volume_fraction_actual"],
+        "coverage_after_threshold": filled,
+        "mass_panel_before_g": panel_mass,
+        "mass_panel_after_g": mass_after_panel,
+        "mass_total_before_g": mass_total_g,
+        "mass_total_after_g": total_after,
+        "mass_reduction_pct": mass_reduction * 100.0,
+        "relative_stiffness_disp_ratio": ratio,
+        "deflection_before_mm": delta_before,
+        "deflection_after_mm": delta_after,
+        "deflection_change_pct": (residual_ratio - 1.0) * 100.0,
+        "compliance_history": opt["compliance_history"],
+        "density_png": png,
+        "passes_mass": mass_reduction >= 0.20,
+        "passes_deflection": (residual_ratio - 1.0) <= 0.1001,
+        "note": (
+            f"平面 SIMP 体积分数 {opt['volume_fraction_actual']:.2f}；挤出厚度 {t:.1f}→{thickness_after:.1f} mm（×{lambda_t:.2f}）"
+            "，按板弯曲刚度 ∝ t³ 守回挠度约束。挠度为模型折算，非三维重分析，报告中需注明"
+        ),
+    }
