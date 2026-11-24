@@ -1,0 +1,42 @@
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# ---- 运行产物 ----
+runs/*
+!runs/.gitkeep
+data/
+*.stl
+*.step
+*.stp
+*.glb
+*.obj
+!tests/fixtures/*.stl
+
+# ---- 密钥与环境 ----
+.env
+.env.local
+*.key
+*.pem
+
+# ---- 前端 ----
+web/node_modules/
+web/dist/
+
+# ---- 编辑器/系统 ----
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store

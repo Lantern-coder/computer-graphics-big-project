@@ -1,0 +1,19 @@
+# 三人分工按目录归属；把队友的 GitHub 账号加进对应行即可生效
+*       @Lantern-coder
+
+# A｜几何与执行
+/src/structgen/geometry/   @Lantern-coder
+/src/structgen/sandbox/    @Lantern-coder
+
+# B｜语言与闭环
+/src/structgen/schema.py   @Lantern-coder
+/src/structgen/llm/        @Lantern-coder
+/eval/                     @Lantern-coder
+
+# C｜力学与呈现
+/src/structgen/analysis/   @Lantern-coder
+/src/structgen/optimize/   @Lantern-coder
+/web/                      @Lantern-coder
+
+# 工程化
+/.github/                  @Lantern-coder

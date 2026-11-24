@@ -1,0 +1,16 @@
+# 核心运行依赖（含几何引擎，约 700 MB，首次安装较慢）
+pydantic>=2.6,<3
+numpy>=1.26,<3
+scipy>=1.11,<2
+trimesh>=4.0,<5
+manifold3d>=2.3
+matplotlib>=3.8,<4
+PyYAML>=6.0
+fastapi>=0.110
+uvicorn[standard]>=0.29
+httpx>=0.27
+python-dotenv>=1.0
+openai>=1.40
+
+# 参数化建模（Python 3.11/3.12 有轮子；3.13 未验证）
+cadquery>=2.8,<2.9

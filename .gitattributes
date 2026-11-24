@@ -1,0 +1,12 @@
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.stl binary
+*.step binary
+*.stp binary
+*.glb binary
+*.pdf binary
+
+*.json linguist-detectable=false
+*.jsonl linguist-detectable=false
