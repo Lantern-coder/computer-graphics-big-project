@@ -3,6 +3,9 @@
 > 计算机图形学（2026 秋）期末大项目
 > 方向：LLM 对话式参数化 CAD（主题 1）× 个性化结构设计 / 拓扑优化（主题 2）
 
+[![CI](https://github.com/Lantern-coder/computer-graphics-big-project/actions/workflows/ci.yml/badge.svg)](https://github.com/Lantern-coder/computer-graphics-big-project/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
 **别人生成的是模型，我们生成的是结构。**
 
 一句话（中文）→ 结构化参数 → 模板化 CadQuery 代码 → 沙箱执行出 STL → 网格校验（失败自动回灌重试）→ 梁-板力学近似 + 云图 → SIMP 2.5D 拓扑优化 → 浏览器里看模型、看云图、看参数。
@@ -10,6 +13,11 @@
 ---
 
 ## 10 分钟装好
+
+```bash
+git clone git@github.com:Lantern-coder/computer-graphics-big-project.git
+cd computer-graphics-big-project
+```
 
 ```bash
 # 1) 环境（Python 3.11，cadquery 需要；3.13 的轮子未验证）
@@ -91,8 +99,9 @@ configs/         默认配置、材料库、提示词版本
 | 力学近似 + 云图 | ✅ | `stress.png`，`docs/method.md` 误差声明 |
 | 手算对照 ≤15% | ✅（实测 1% 量级） | `python -m structgen handcalc` |
 | SIMP 2.5D 优化 | ✅ 质量 −37.8%、挠度 +10.0% | `optimize/density.png` |
-| 20 条评测 | ✅ 可跑（规则模式）；接 key 后跑 LLM 模式 | `python eval/run_eval.py` |
+| 20 条评测 | ✅ match 100%、一次成功率 100%、p50 7.1s | `python eval/run_eval.py` |
 | 界面同屏 | ✅ 模型 / 云图 / 参数面板 / 代码 | `web/` |
+| 单测 | ✅ 36 条全绿（含 4 条 cadquery 几何） | `pytest` |
 
 **重要声明**：力学模型是工程近似，用于方案比较，不作为设计定案。详见 `docs/method.md`。
 
@@ -111,16 +120,33 @@ configs/         默认配置、材料库、提示词版本
 
 ## 协作与版本管理
 
-- `main` 受保护：需 PR + CI 绿 + 1 个 approve
-- 分支：`feat/a-geometry` / `feat/b-agent` / `feat/c-analysis` / `feat/ui` / `fix/*`
+- `main` 不直推：改动走 PR，CI 三项（lint / 单测 / 几何）先绿
+- 分支：`feat/a-geometry` / `feat/b-agent` / `feat/c-analysis` / `feat/ui` / `fix/*` / `docs/*`
 - 提交：Conventional Commits，PR squash 合并
 - 里程碑标签：`d1-env` `d3-e2e` `d5-eval` `v0.9-p0` `v1.0-demo`
+
+日常几条命令（都走 `gh`，无需开网页）：
+
+```bash
+gh repo view --web                    # 看仓库
+gh pr list --state all                # 查 PR
+gh pr view 3 --comments               # 看某条 PR 的讨论
+gh pr checks 3                        # 看 CI 结果
+gh run list --limit 5                 # 查最近流水线
+
+git switch -c fix/xxx                 # 开分支改东西
+gh pr create --fill --base main       # 开 PR
+gh pr merge 3 --squash --delete-branch
+```
+
+回退到指定改动（四种语义，默认不重写 main 历史）：
 
 ```bash
 .\scripts\rollback.ps1 -List                        # 查改到哪一版了
 .\scripts\rollback.ps1 -To d5-eval -Mode view        # 只读看旧版本
 .\scripts\rollback.ps1 -To <sha> -Mode revert        # 反向提交 → 开 PR（默认）
 .\scripts\rollback.ps1 -To <sha> -File src/structgen/schema.py   # 单文件恢复
+gh pr revert 3 --squash                              # 直接给某条已合 PR 开回退 PR
 ```
 
 推送前：`.\scripts\secret_check.ps1`。
