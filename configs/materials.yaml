@@ -1,0 +1,27 @@
+# 材料库：E 弹性模量(MPa)、sigma_allow 许用应力(MPa)、rho 密度(g/cm3)
+# 数值为工程近似，用于方案比较，不作为设计定案（见 docs/method.md）
+materials:
+  pine:
+    label: 松木/原木
+    E_mpa: 10000.0
+    sigma_allow_mpa: 8.0
+    rho_g_cm3: 0.50
+    printable: false
+  oak:
+    label: 硬木/橡木
+    E_mpa: 15000.0
+    sigma_allow_mpa: 12.0
+    rho_g_cm3: 0.70
+    printable: false
+  pla:
+    label: PLA 打印树脂
+    E_mpa: 2500.0
+    sigma_allow_mpa: 25.0
+    rho_g_cm3: 1.24
+    printable: true
+  aluminum:
+    label: 铝合金
+    E_mpa: 70000.0
+    sigma_allow_mpa: 90.0
+    rho_g_cm3: 2.70
+    printable: false
