@@ -1,0 +1,132 @@
+# structgen · 说一句，长出一个承重结构
+
+> 计算机图形学（2026 秋）期末大项目
+> 方向：LLM 对话式参数化 CAD（主题 1）× 个性化结构设计 / 拓扑优化（主题 2）
+
+**别人生成的是模型，我们生成的是结构。**
+
+一句话（中文）→ 结构化参数 → 模板化 CadQuery 代码 → 沙箱执行出 STL → 网格校验（失败自动回灌重试）→ 梁-板力学近似 + 云图 → SIMP 2.5D 拓扑优化 → 浏览器里看模型、看云图、看参数。
+
+---
+
+## 10 分钟装好
+
+```bash
+# 1) 环境（Python 3.11，cadquery 需要；3.13 的轮子未验证）
+conda env create -f environment.yml
+conda activate computer-graphics-big-project
+
+# 或者手动：
+# conda create -n computer-graphics-big-project python=3.11 -c conda-forge
+# conda activate computer-graphics-big-project
+# pip install -r requirements.txt
+# pip install -e . --no-deps
+
+# 2) 自检（全 PASS 才算装好）
+python scripts/verify_env.py
+
+# 3) 配置 LLM（可选；不配就自动走规则解析，流程照样跑完）
+copy .env.example .env      # Windows
+# cp .env.example .env      # macOS / Linux
+# 编辑 .env：LLM_BASE_URL / LLM_API_KEY / LLM_MODEL
+```
+
+`.env` 已被 `.gitignore` 忽略，不会进仓库。任何 OpenAI 协议的服务都能接（DeepSeek、通义、Moonshot、本地 vLLM）。
+
+### 跑一条
+
+```bash
+python -m structgen run "做一张 1.2 米长、0.6 米深、承重 30 公斤、四条腿、极简风原木餐桌"
+```
+
+产物在 `runs/<时间>-<提示词>/`：`model.stl` `model.step` `model.glb` `model_code.py` `params.json` `report.json` `trace.jsonl` `stress.png` `views.png` `optimize/density.png`。
+
+### 开界面
+
+```bash
+python -m structgen serve          # 后端 8000
+cd web && npm install && npm run dev   # 前端 5173（代理到 8000）
+```
+
+或单进程演示：`cd web && npm run build`，然后只跑 `python -m structgen serve`，访问 `http://127.0.0.1:8000`。
+
+---
+
+## 示例提示词
+
+| 类型 | 提示词 |
+| --- | --- |
+| 桌 | 做一张 1.2 米长、0.6 米深、承重 30 公斤、四条腿、极简风原木餐桌 |
+| 桌（六腿） | 做一张 1.8 米长、0.8 米深、六条腿、承重 60 公斤的餐桌 |
+| 椅 | 做一把 0.45 米座高、座面 0.42 米见方、带 0.5 米靠背、承重 100 公斤的餐椅 |
+| 桥 | 架一座 1.5 米跨度、0.3 米宽、承重 100 公斤的桥 |
+| 架 | 做一个 0.8 米宽、0.3 米深、1.5 米高、4 层、承重 60 公斤的置物架 |
+| 矛盾（应澄清） | 做一张 1.2 米长、三条腿但要极稳的餐桌 |
+| 模糊（应提问） | 帮我做个能承重的东西 |
+
+---
+
+## 目录
+
+```
+src/structgen/   schema(参数契约) llm(解析/修复) geometry(模板/代码/校验) sandbox(受限执行)
+                 analysis(梁-板/云图) optimize(SIMP) render api pipeline cli
+web/             Vite + three.js：对话、3D 视口、参数面板
+tests/           schema / parser / analysis / sandbox / pipeline / geometry
+eval/            20 条提示词 + 成功率/时延统计
+scripts/         verify_env / dev / rollback / secret_check
+docs/            架构、方法（误差声明）、演示脚本、排期、ADR、CHANGELOG
+configs/         默认配置、材料库、提示词版本
+```
+
+---
+
+## 现在达到哪一步
+
+| 验收项 | 状态 | 证据 |
+| --- | --- | --- |
+| 一句话 → 参数 → 模型 | ✅ | `python -m structgen run …` |
+| 三步校验（水密/包围盒/单壳体）+ 壁厚 | ✅ | `report.json → check.checks` |
+| 报错回灌重试（≤3 轮） | ✅ 框架就绪，真实 LLM 待接 key | `trace.jsonl` |
+| 力学近似 + 云图 | ✅ | `stress.png`，`docs/method.md` 误差声明 |
+| 手算对照 ≤15% | ✅（实测 1% 量级） | `python -m structgen handcalc` |
+| SIMP 2.5D 优化 | ✅ 质量 −37.8%、挠度 +10.0% | `optimize/density.png` |
+| 20 条评测 | ✅ 可跑（规则模式）；接 key 后跑 LLM 模式 | `python eval/run_eval.py` |
+| 界面同屏 | ✅ 模型 / 云图 / 参数面板 / 代码 | `web/` |
+
+**重要声明**：力学模型是工程近似，用于方案比较，不作为设计定案。详见 `docs/method.md`。
+
+---
+
+## 降级链
+
+| 环节 | 首选 | 兜底 |
+| --- | --- | --- |
+| 参数化建模 | cadquery（OCC 并集，水密） | trimesh + manifold3d 拼装 |
+| LLM | 任意 OpenAI 协议服务 | 规则解析（无 key 可完整跑） |
+| 力学 | 板 + 梁 + 屈曲解析 | 体素近似 → 仅云图 |
+| 优化 | SIMP 2D + 2.5D 挤出 | 启发式镂空（减重 ≥15%） |
+
+---
+
+## 协作与版本管理
+
+- `main` 受保护：需 PR + CI 绿 + 1 个 approve
+- 分支：`feat/a-geometry` / `feat/b-agent` / `feat/c-analysis` / `feat/ui` / `fix/*`
+- 提交：Conventional Commits，PR squash 合并
+- 里程碑标签：`d1-env` `d3-e2e` `d5-eval` `v0.9-p0` `v1.0-demo`
+
+```bash
+.\scripts\rollback.ps1 -List                        # 查改到哪一版了
+.\scripts\rollback.ps1 -To d5-eval -Mode view        # 只读看旧版本
+.\scripts\rollback.ps1 -To <sha> -Mode revert        # 反向提交 → 开 PR（默认）
+.\scripts\rollback.ps1 -To <sha> -File src/structgen/schema.py   # 单文件恢复
+```
+
+推送前：`.\scripts\secret_check.ps1`。
+
+---
+
+## 不做的事
+
+不训练/微调模型；不做自由曲面雕刻；不做工业级有限元（无接触、无非线性、无网格划分）；不做多物体场景布局与家具搭配。理由见选题需求说明第九节。
