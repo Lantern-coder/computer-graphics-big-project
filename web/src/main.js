@@ -11,6 +11,7 @@ const el = {
   optimize: document.getElementById("optimize"),
   send: document.getElementById("send"),
   canvas: document.getElementById("canvas"),
+  modelbar: document.getElementById("modelbar"),
   overlay: document.getElementById("overlay"),
   metrics: document.getElementById("metrics"),
   panel: document.getElementById("panel"),
@@ -58,6 +59,9 @@ function resize() {
   camera.updateProjectionMatrix();
 }
 window.addEventListener("resize", resize);
+if (window.ResizeObserver) {
+  new ResizeObserver(() => resize()).observe(el.canvas);
+}
 
 function tick() {
   requestAnimationFrame(tick);
@@ -156,23 +160,30 @@ function renderMetrics(report) {
   const a = report.analysis || {};
   const o = report.optimize || {};
   const pass = a.passes;
-  const toggle = optimizedUrl
-    ? `<div class="model-toggle">
-         <button data-model="before" class="${showingOptimized ? "" : "active"}">原模型</button>
-         <button data-model="after" class="${showingOptimized ? "active" : ""}">优化件（面板）</button>
-       </div>`
-    : "";
   el.metrics.innerHTML = `
     <div>挠度 <b>${fmt(a.max_deflection_mm, 3)}</b> mm</div>
     <div>应力 <b>${fmt(a.max_stress_mpa, 2)}</b> MPa</div>
     <div>安全系数 <b class="${pass ? "good" : "warn"}">${fmt(a.safety_factor, 1)}</b> / 目标 ${fmt(a.target_safety, 1)}</div>
     <div>质量 <b>${fmt((o.mass_total_before_g || 0) / 1000, 2)}</b> → <b>${fmt((o.mass_total_after_g || 0) / 1000, 2)}</b> kg</div>
     <div>减重 <b class="${o.passes_mass ? "good" : "warn"}">${fmt(o.mass_reduction_pct, 1)}%</b>　挠度 <b class="${o.passes_deflection ? "good" : "warn"}">${o.deflection_change_pct >= 0 ? "+" : ""}${fmt(o.deflection_change_pct, 1)}%</b></div>
-    ${toggle}
   `;
 }
 
-el.metrics.addEventListener("click", async (e) => {
+function renderModelBar() {
+  if (!optimizedUrl) {
+    el.modelbar.classList.add("hidden");
+    el.modelbar.innerHTML = "";
+    return;
+  }
+  el.modelbar.classList.remove("hidden");
+  el.modelbar.innerHTML = `
+    <span class="muted">优化件已生成（面板 2.5D 挤出）：</span>
+    <button data-model="before" class="${showingOptimized ? "" : "active"}">原模型</button>
+    <button data-model="after" class="${showingOptimized ? "active" : ""}">优化件（面板）</button>
+  `;
+}
+
+el.modelbar.addEventListener("click", async (e) => {
   const btn = e.target.closest("button[data-model]");
   if (!btn || !currentRunId) return;
   const which = btn.dataset.model;
@@ -183,7 +194,7 @@ el.metrics.addEventListener("click", async (e) => {
   } else {
     await loadStl(`/runs/${currentRunId}/model.stl`);
   }
-  renderMetrics(lastReport || {});
+  renderModelBar();
 });
 
 function renderPanel(data) {  const rep = data.report || {};
@@ -258,6 +269,9 @@ el.form.addEventListener("submit", async (e) => {
   if (!prompt) return;
   bubble(prompt, "user");
   el.send.disabled = true;
+  optimizedUrl = null;
+  showingOptimized = false;
+  renderModelBar();
   const pending = step("解析 → 建模 → 校验 → 力学 → 优化 …");
 
   const t0 = performance.now();
@@ -286,12 +300,13 @@ el.form.addEventListener("submit", async (e) => {
     }
 
     const seconds = ((performance.now() - t0) / 1000).toFixed(1);
-    bubble(`生成完成，用时 ${seconds} s。左图可拖动旋转，右上角可切换云图与材料分布。`);
+    bubble(`生成完成，用时 ${seconds} s。左图可拖动旋转，顶部可切换「原模型 / 优化件」，右上角可切云图与材料分布。`);
     currentRunId = data.run_id;
     lastReport = data.report || {};
     showingOptimized = false;
     const opt = lastReport.optimize || {};
     optimizedUrl = opt.optimized_stl ? `/runs/${data.run_id}/optimize/optimized_panel.stl` : null;
+    renderModelBar();
     await loadStl(`/runs/${data.run_id}/model.stl`);
     renderMetrics(lastReport);
     renderPanel(data);
