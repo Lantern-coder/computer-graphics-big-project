@@ -142,7 +142,8 @@ function loadStl(url, tint) {
         geometry.computeVertexNormals();
         const material = meshMaterial(tint);
         currentMesh = new THREE.Mesh(geometry, material);
-        // STL 单位是 mm，three 里直接按 mm 建场景
+        // STL 单位是 mm，three 里直接按 mm 建场景；几何是 Z 轴向上，转到 three 的 Y 轴向上
+        currentMesh.rotation.x = -Math.PI / 2;
         currentMesh.position.y -= 0;
         currentMesh.castShadow = true;
         currentMesh.receiveShadow = true;
@@ -204,12 +205,16 @@ function renderMetrics(report) {
   const a = report.analysis || {};
   const o = report.optimize || {};
   const pass = a.passes;
+  const hasOpt = Boolean(o.optimized_stl) && o.mass_total_before_g != null;
+  const massLine = hasOpt
+    ? `<div>质量 <b>${fmt(o.mass_total_before_g / 1000, 2)}</b> → <b>${fmt(o.mass_total_after_g / 1000, 2)}</b> kg</div>
+       <div>减重 <b class="${o.passes_mass ? "good" : "warn"}">${fmt(o.mass_reduction_pct, 1)}%</b>　挠度 <b class="${o.passes_deflection ? "good" : "warn"}">${o.deflection_change_pct >= 0 ? "+" : ""}${fmt(o.deflection_change_pct, 1)}%</b></div>`
+    : `<div>质量 <b>${fmt((a.mass_g || 0) / 1000, 2)}</b> kg　<span class="muted">未开启拓扑优化</span></div>`;
   el.metrics.innerHTML = `
     <div>挠度 <b>${fmt(a.max_deflection_mm, 3)}</b> mm</div>
     <div>应力 <b>${fmt(a.max_stress_mpa, 2)}</b> MPa</div>
     <div>安全系数 <b class="${pass ? "good" : "warn"}">${fmt(a.safety_factor, 1)}</b> / 目标 ${fmt(a.target_safety, 1)}</div>
-    <div>质量 <b>${fmt((o.mass_total_before_g || 0) / 1000, 2)}</b> → <b>${fmt((o.mass_total_after_g || 0) / 1000, 2)}</b> kg</div>
-    <div>减重 <b class="${o.passes_mass ? "good" : "warn"}">${fmt(o.mass_reduction_pct, 1)}%</b>　挠度 <b class="${o.passes_deflection ? "good" : "warn"}">${o.deflection_change_pct >= 0 ? "+" : ""}${fmt(o.deflection_change_pct, 1)}%</b></div>
+    ${massLine}
   `;
 }
 
