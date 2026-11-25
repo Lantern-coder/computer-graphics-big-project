@@ -85,7 +85,7 @@ web/             Vite + three.js：对话、3D 视口、参数面板
 tests/           schema / parser / analysis / sandbox / pipeline / geometry
 eval/            20 条提示词 + 成功率/时延统计
 scripts/         verify_env / dev / rollback / secret_check
-docs/            架构、方法（误差声明）、演示脚本、排期、ADR、CHANGELOG
+docs/            选题需求、架构、方法（误差声明）、演示脚本、项目报告、排期、ADR、CHANGELOG
 configs/         默认配置、材料库、提示词版本
 ```
 

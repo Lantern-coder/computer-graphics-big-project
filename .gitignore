@@ -23,6 +23,7 @@ data/
 *.glb
 *.obj
 !tests/fixtures/*.stl
+!docs/assets/*.stl
 
 # ---- 密钥与环境 ----
 .env
