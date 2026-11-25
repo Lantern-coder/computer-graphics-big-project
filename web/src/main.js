@@ -253,18 +253,20 @@ function switchView(view) {
   [...el.tabs.children].forEach((b) => b.classList.toggle("active", b.dataset.view === view));
 }
 
-el.tabs.addEventListener("click", (e) => {
-  const btn = e.target.closest("button");
-  if (!btn) return;
-  const view = btn.dataset.view;
+function showTab(view, runId) {
   switchView(view);
-  const runId = el.panel.dataset.runId;
   if (!runId) return;
   if (view === "stress") {
     el.overlay.innerHTML = `<img src="/runs/${runId}/stress.png" alt="挠度云图" />`;
   } else if (view === "density") {
     el.overlay.innerHTML = `<img src="/runs/${runId}/optimize/density.png" alt="材料分布" />`;
   }
+}
+
+el.tabs.addEventListener("click", (e) => {
+  const btn = e.target.closest("button");
+  if (!btn) return;
+  showTab(btn.dataset.view, el.panel.dataset.runId);
 });
 
 el.form.addEventListener("submit", async (e) => {
@@ -347,7 +349,8 @@ async function loadExisting(runId) {
   renderMetrics(report);
   renderPanel({ report, params, params_human: report.params_human || "" });
   el.panel.dataset.runId = runId;
-  switchView("model");
+  const tab = new URLSearchParams(window.location.search).get("tab");
+  showTab(tab === "stress" || tab === "density" ? tab : "model", runId);
   loadCode(runId);
 }
 
