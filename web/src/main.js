@@ -54,7 +54,7 @@ let lastReport = null;
 function resize() {
   const w = el.canvas.clientWidth || 800;
   const h = el.canvas.clientHeight || 600;
-  renderer.setSize(w, h, false);
+  renderer.setSize(w, h, true);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
 }
@@ -321,8 +321,38 @@ el.form.addEventListener("submit", async (e) => {
   }
 });
 
+/* ---------------- 复用已有结果（?run=<id>，演示兜底用） ---------------- */
+async function loadExisting(runId) {
+  const [report, params] = await Promise.all([
+    fetch(`/api/runs/${runId}`).then((x) => {
+      if (!x.ok) throw new Error(`HTTP ${x.status}`);
+      return x.json();
+    }),
+    fetch(`/runs/${runId}/params.json`).then((x) => (x.ok ? x.json() : {})),
+  ]);
+  currentRunId = runId;
+  lastReport = report;
+  const opt = report.optimize || {};
+  optimizedUrl = opt.optimized_stl ? `/runs/${runId}/optimize/optimized_panel.stl` : null;
+  showingOptimized = new URLSearchParams(window.location.search).get("view") === "opt" && !!optimizedUrl;
+  renderModelBar();
+  await loadStl(
+    showingOptimized ? optimizedUrl : `/runs/${runId}/model.stl`,
+    showingOptimized ? 0x86b7ff : 0xd9c39a,
+  );
+  renderMetrics(report);
+  renderPanel({ report, params, params_human: report.params_human || "" });
+  el.panel.dataset.runId = runId;
+  switchView("model");
+  loadCode(runId);
+}
+
 /* ---------------- 启动 ---------------- */
 resize();
 tick();
 callHealth();
 callExamples();
+const initialRun = new URLSearchParams(window.location.search).get("run");
+if (initialRun) {
+  loadExisting(initialRun).catch((err) => bubble(`加载历史结果失败：${err.message}`, "bot"));
+}
