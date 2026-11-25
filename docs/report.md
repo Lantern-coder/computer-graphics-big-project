@@ -191,5 +191,5 @@ python eval/run_eval.py               # 22 条评测
 | 5 分钟现场演示（单进程 8000，预热后 10–18 s/条） | ✅ |
 | 22 条评测与指标归档 | ✅ `eval/report/` |
 | 项目报告（本文） | ✅ |
-| 演示视频（3–5 分钟一镜到底） | ⬜ 待录制 |
-| 3D 打印实物（加分项） | ⬜ 待打印，`docs/assets/optimized_panel.stl` 可直接切片 |
+| 演示视频（3–5 分钟一镜到底） | ✅ 3:12 字幕版，`docs/demo.mp4`；源字幕 `docs/demo.srt` |
+| 3D 打印实物（加分项） | ⬜ 未打印；1:5 打印件 `docs/assets/optimized_panel_1to5.stl` 与切片参数见 `docs/print-guide.md` |
