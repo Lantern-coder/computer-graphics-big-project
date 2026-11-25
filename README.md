@@ -58,6 +58,8 @@ python -m structgen serve          # 单进程：API + 已构建的前端，都�
 
 改前端才需要热更新：`cd web && npm install && npm run dev`（5173 代理到 8000）。
 
+![WoodFlow 三栏工作台：左对话、中 3D 视口、右参数与代码、底部指标](docs/assets/ui-woodflow.jpg)
+
 **第一次生成会慢（20–50 秒）**，那是 cadquery/OCCT 首次加载；之后每次 10–18 秒。演示前先随便生成一条预热。
 
 ---
@@ -85,8 +87,8 @@ python -m structgen serve          # 单进程：API + 已构建的前端，都�
 ```
 src/structgen/   schema(参数契约) llm(解析/修复) geometry(模板/代码/校验) sandbox(受限执行)
                  analysis(梁-板/云图) optimize(SIMP) render api pipeline cli
-web/             Vite + three.js：对话、3D 视口、参数面板
-tests/           schema / parser / analysis / sandbox / pipeline / geometry
+web/             Vite + three.js：WoodFlow 三栏工作台（对话 / 3D 视口 / 参数+代码）
+tests/           schema / parser / analysis / sandbox / pipeline / geometry / API
 eval/            22 条提示词 + 成功率/时延统计
 scripts/         verify_env / dev / rollback / secret_check
 docs/            选题需求、架构、方法（误差声明）、演示脚本/视频、项目报告、打印指南、排期、ADR、CHANGELOG
@@ -106,13 +108,13 @@ configs/         默认配置、材料库、提示词版本
 | 手算对照 ≤15% | ✅（实测 0.00%） | `python -m structgen handcalc` |
 | SIMP 2.5D 优化 + 优化件网格 | ✅ 质量 −37.0%、挠度 +6.0%，导出水密 STL/GLB | `optimize/optimized_panel.stl` |
 | 22 条评测（LLM 模式 v4-flash，含优化） | ✅ match 100%、一次/三轮内 100%、平均减重 37.0%、p50 13.9s | `eval/report/summary.md` |
-| 界面同屏 | ✅ 模型 / 云图 / 参数 / 代码 / 原模型↔优化件切换 | `web/` |
+| 界面同屏 | ✅ WoodFlow 三栏：对话 / 3D 视口 / 参数+代码 / 底部指标；模型库、受力示意、优化面板切换 | `web/` |
 | P1 约束式微调（保持载荷） | ✅ 腿 40→30 mm，`report.modify` 可溯源 | `/api/modify`、界面「微调」 |
 | P1 材质与光照 | ✅ 原木 / 金属 / 树脂 + 阴影 | 工具条「外观」 |
 | P1 一键导出 STL | ✅ 当前视图（原模型或优化件） | 工具条「导出 STL」 |
 | 演示视频（3–5 分钟一镜到底） | ✅ 3:12 字幕版 | `docs/demo.mp4` |
 | 加分：3D 打印样件 | ⬜ 未打印；1:5 打印件已备好 | `docs/print-guide.md` |
-| 单测 | ✅ 40 条全绿（含 4 条 cadquery 几何） | `pytest` |
+| 单测 | ✅ 43 条全绿（含 4 条 cadquery 几何） | `pytest` |
 
 **重要声明**：力学模型是工程近似，用于方案比较，不作为设计定案。详见 `docs/method.md`。
 

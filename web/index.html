@@ -3,64 +3,238 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>说一句，长出一个承重结构</title>
+    <title>WoodFlow · 一句话生成承重结构</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpolygon points='16,2 30,9.5 30,22.5 16,30 2,22.5 2,9.5' fill='%232dd4bf'/%3E%3Cpath d='M9 12l4 9 3-6 3 6 4-9' fill='none' stroke='%23060b14' stroke-width='2'/%3E%3C/svg%3E" />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
-    <header class="topbar">
-      <div class="brand">
-        <span class="dot"></span>
-        <strong>structgen</strong>
-        <span class="sub">别人生成模型，我们生成结构</span>
+    <div class="app">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark">
+            <svg viewBox="0 0 32 32" aria-hidden="true">
+              <polygon points="16,2 30,9.5 30,22.5 16,30 2,22.5 2,9.5" />
+              <path d="M9 12l4 9 3-6 3 6 4-9" />
+            </svg>
+          </div>
+          <div class="brand-text">
+            <strong>WoodFlow</strong>
+            <span>structgen · AI 结构设计</span>
+          </div>
+        </div>
+
+        <nav class="mainnav" id="mainnav" aria-label="主导航">
+          <button data-nav="design" class="active">设计</button>
+          <button data-nav="analysis">分析</button>
+          <button data-nav="optimize">优化</button>
+          <button data-nav="docs">文档</button>
+        </nav>
+
+        <div class="top-actions">
+          <span id="status" class="conn-status">检查后端…</span>
+          <button id="libraryBtn" class="icon-btn" title="模型库">
+            <svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></svg>
+            <span>模型库</span>
+          </button>
+          <button id="exportBtn" class="icon-btn" title="导出 STL">
+            <svg viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v3h16v-3"/></svg>
+            <span>导出</span>
+          </button>
+          <button id="settingsBtn" class="icon-btn" title="设置">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.34 1.88l.06.06-2.83 2.83-.06-.06A1.7 1.7 0 0015 19.4a1.7 1.7 0 00-1 .6 1.7 1.7 0 00-.4 1.1V21h-4v-.1A1.7 1.7 0 008.6 19.4a1.7 1.7 0 00-1.88.34l-.06.06L3.83 16.97l.06-.06A1.7 1.7 0 004.23 15a1.7 1.7 0 00-.6-1A1.7 1.7 0 003.53 13.6H3v-4h.53A1.7 1.7 0 004.6 8.6a1.7 1.7 0 00-.34-1.88l-.06-.06 2.83-2.83.06.06A1.7 1.7 0 009 4.23a1.7 1.7 0 001-.6 1.7 1.7 0 00.4-1.1V2h4v.53A1.7 1.7 0 0015.4 4.6a1.7 1.7 0 001.88-.34l.06-.06 2.83 2.83-.06.06A1.7 1.7 0 0019.77 9a1.7 1.7 0 00.6 1 1.7 1.7 0 001.1.4H22v4h-.53A1.7 1.7 0 0019.4 15z"/></svg>
+            <span>设置</span>
+          </button>
+          <div class="profile">
+            <div class="avatar">W</div>
+            <div class="profile-text">
+              <strong>你好，设计师</strong>
+              <span>专注结构与美学</span>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main class="workspace" id="workspace">
+        <aside class="chat-panel panel-card" id="chatPanel">
+          <div class="panel-head chat-head">
+            <h2>对话</h2>
+            <button id="chatClose" class="tiny-icon" title="收起对话" aria-label="收起对话">
+              <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </button>
+          </div>
+
+          <div class="chat-body">
+            <button class="coach-tip" id="coachTip">
+              <svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 00-3.5 10.8c.6.5 1 1.2 1 2V16h5v-.2c0-.8.4-1.5 1-2A6 6 0 0012 3z"/></svg>
+              <span>描述你的需求，我来帮你生成结构方案</span>
+              <b>→</b>
+            </button>
+
+            <div id="messages" class="messages">
+              <div class="msg-row bot">
+                <div class="msg-avatar">W</div>
+                <div class="msg">
+                  说一句你要的东西和约束。例：<br />
+                  「做一张 1.2 米长、0.6 米深、承重 30 公斤、四条腿、极简风原木餐桌」
+                </div>
+              </div>
+            </div>
+            <div id="examples" class="examples"></div>
+          </div>
+
+          <form id="composer" class="composer">
+            <div class="composer-box">
+              <textarea id="prompt" rows="2" placeholder="描述你的需求，如：1.2 米长、承重 30 kg 的原木餐桌"></textarea>
+              <button type="submit" id="send" class="send-btn" aria-label="生成">
+                <svg viewBox="0 0 24 24"><path d="M12 19V4m0 0l-6 6m6-6l6 6"/></svg>
+              </button>
+            </div>
+            <div class="composer-meta">
+              <label class="chk"><input type="checkbox" id="optimize" checked /><span>拓扑优化</span></label>
+              <span class="hint">Enter 生成 · Shift+Enter 换行</span>
+            </div>
+          </form>
+
+          <form id="modifier" class="modifier">
+            <input id="instruction" placeholder="继续微调：腿细一点，承重不能降…" />
+            <button type="submit" id="modify">微调</button>
+          </form>
+        </aside>
+
+        <section class="stage">
+          <div class="stage-head">
+            <button id="chatReopen" class="chat-reopen hidden">‹ 对话</button>
+            <div class="model-heading">
+              <h1 id="modelTitle">等待生成</h1>
+              <p id="modelSubtitle">一句话描述，生成可校验、可优化的承重结构</p>
+            </div>
+            <div class="stage-head-right">
+              <button id="isoBtn" class="ghost-btn">
+                <svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></svg>
+                等轴测
+              </button>
+              <div class="view-presets" id="viewPresets" aria-label="视角预设">
+                <button data-preset="iso" class="active" title="等轴测"></button>
+                <button data-preset="front" title="前视"></button>
+                <button data-preset="side" title="侧视"></button>
+                <button data-preset="top" title="俯视"></button>
+              </div>
+            </div>
+          </div>
+
+          <div class="stage-inner">
+            <div id="canvas" class="canvas"></div>
+            <div id="overlay" class="overlay hidden"></div>
+            <div id="modelbar" class="modelbar hidden"></div>
+
+            <div class="legend" id="legend">
+              <div class="legend-head"><span>受力示意</span><small id="legendNote">表面相对分布</small></div>
+              <div class="legend-bar"></div>
+              <div class="legend-scale"><span>0</span><span id="legendMax">— MPa</span></div>
+            </div>
+
+            <div class="stage-toolbar">
+              <button id="rotateBtn">
+                <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 10-2.3 6.4M20 5v6h-6"/></svg>
+                旋转
+              </button>
+              <button id="stressBtn">
+                <svg viewBox="0 0 24 24"><path d="M4 18l4-7 3 4 3-6 6 9"/><path d="M3 21h18"/></svg>
+                云图
+              </button>
+              <button id="densityBtn">
+                <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+                材料分布
+              </button>
+              <button id="compareBtn">
+                <svg viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="16" rx="1"/><rect x="14" y="4" width="7" height="16" rx="1"/><path d="M10 8h4M10 16h4"/></svg>
+                优化对比
+              </button>
+              <button id="exportBtn2" class="primary">
+                <svg viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v3h16v-3"/></svg>
+                导出 STL
+              </button>
+            </div>
+
+            <div class="side-tools">
+              <button id="wireBtn" title="线框模式">
+                <svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9M4 16.5l8-4.5 8 4.5"/></svg>
+              </button>
+              <button id="resetBtn" title="复位视角">
+                <svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 108-8 8 8 0 00-6 3M4 4v5h5"/></svg>
+              </button>
+            </div>
+
+            <div id="tabs" class="tabs hidden-tabs">
+              <button data-view="model" class="active">模型</button>
+              <button data-view="stress">挠度云图</button>
+              <button data-view="density">材料分布</button>
+            </div>
+          </div>
+        </section>
+
+        <aside class="inspector">
+          <section class="panel-card param-card">
+            <div class="panel-head">
+              <h2>参数</h2>
+              <span class="panel-link">模型参数 ›</span>
+            </div>
+            <div id="panel" class="panel-body">
+              <div class="empty-state">
+                <div class="empty-cube">
+                  <svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></svg>
+                </div>
+                <p>生成后这里显示解析出的参数、8 项网格校验与优化结论。</p>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel-card code-card">
+            <div class="panel-head">
+              <h2>代码</h2>
+              <div class="code-actions">
+                <button id="copyCode" title="复制代码">
+                  <svg viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="12" rx="1.5"/><path d="M5 16H4a1 1 0 01-1-1V4a1 1 0 011-1h10a1 1 0 011 1v1"/></svg>
+                  复制
+                </button>
+                <button id="downloadCode" title="下载 .py">
+                  <svg viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v3h16v-3"/></svg>
+                </button>
+              </div>
+            </div>
+            <pre id="codebox" class="codebox"><span class="muted">生成后显示这段 CadQuery 代码，可复制、可下载。</span></pre>
+          </section>
+        </aside>
+      </main>
+
+      <footer class="statusbar">
+        <div id="metrics" class="metrics">
+          <div class="metric"><span>质量</span><strong>—</strong><small>kg</small></div>
+          <div class="metric"><span>最大挠度</span><strong>—</strong><small>mm</small></div>
+          <div class="metric"><span>安全系数</span><strong>—</strong></div>
+          <div class="metric"><span>耗时</span><strong>—</strong><small>s</small></div>
+        </div>
+        <div class="status-end">
+          <span class="pill" id="processPill">等待生成</span>
+          <button class="export-btn" id="footerExport">导出 STL</button>
+        </div>
+      </footer>
+    </div>
+
+    <div id="modal" class="modal hidden">
+      <div class="modal-backdrop" data-close></div>
+      <div class="modal-card">
+        <div class="modal-head">
+          <h3 id="modalTitle">模型库</h3>
+          <button class="tiny-icon" data-close aria-label="关闭">
+            <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+          </button>
+        </div>
+        <div id="modalBody" class="modal-body"></div>
       </div>
-      <div class="status" id="status">检查后端…</div>
-    </header>
+    </div>
 
-    <main class="layout">
-      <section class="chat pane">
-        <div class="pane-title">对话</div>
-        <div id="messages" class="messages">
-          <div class="msg bot">
-            说一句你要的东西和约束。例：<br />
-            「做一张 1.2 米长、0.6 米深、承重 30 公斤、四条腿、极简风原木餐桌」
-          </div>
-        </div>
-        <div class="examples" id="examples"></div>
-        <form id="composer" class="composer">
-          <textarea id="prompt" rows="2" placeholder="一句话描述结构、尺寸与承重…"></textarea>
-          <div class="composer-actions">
-            <label class="chk"><input type="checkbox" id="optimize" checked /> 拓扑优化</label>
-            <button type="submit" id="send">生成</button>
-          </div>
-        </form>
-        <form id="modifier" class="modifier">
-          <input id="instruction" placeholder="微调：腿细一点，承重不能降…" />
-          <button type="submit" id="modify">微调</button>
-        </form>
-      </section>
-
-      <section class="viewer pane">
-        <div class="pane-title">
-          3D 预览
-          <div class="tabs" id="tabs">
-            <button data-view="model" class="active">模型</button>
-            <button data-view="stress">挠度云图</button>
-            <button data-view="density">材料分布</button>
-          </div>
-        </div>
-        <div class="modelbar" id="modelbar"></div>
-        <div id="canvas" class="canvas"></div>
-        <div id="overlay" class="overlay hidden"></div>
-        <div class="metrics" id="metrics"></div>
-      </section>
-
-      <section class="panel pane">
-        <div class="pane-title">参数与校验</div>
-        <div class="panel-body" id="panel">
-          <p class="muted">生成后这里显示：LLM 解析出的参数、生成的代码、校验结果、力学结论。</p>
-        </div>
-      </section>
-    </main>
+    <div id="toast" class="toast hidden"></div>
 
     <script type="module" src="/src/main.js"></script>
   </body>
