@@ -37,12 +37,12 @@ body {
 .layout {
   flex: 1;
   display: grid;
-  grid-template-columns: 320px 1fr 340px;
+  grid-template-columns: 320px minmax(0, 1fr) 340px;
   gap: 1px;
   background: var(--line);
   min-height: 0;
 }
-.pane { background: var(--pane); display: flex; flex-direction: column; min-height: 0; }
+.pane { background: var(--pane); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .pane-title {
   padding: 10px 12px;
   font-size: 12px;
