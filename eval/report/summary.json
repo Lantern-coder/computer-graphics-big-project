@@ -1,16 +1,36 @@
 {
   "mode": "llm",
-  "n": 20,
+  "n": 22,
   "match_rate": 1.0,
   "generate_success_rate": 1.0,
   "first_try_rate": 1.0,
-  "latency_p50_s": 9.899999999999999,
-  "latency_p95_s": 15.05,
-  "avg_mass_reduction_pct": 0,
+  "within_3_rate": 1.0,
+  "families": {
+    "table": {
+      "n": 6,
+      "ok": 6
+    },
+    "chair": {
+      "n": 3,
+      "ok": 3
+    },
+    "bridge": {
+      "n": 3,
+      "ok": 3
+    },
+    "shelf": {
+      "n": 3,
+      "ok": 3
+    }
+  },
+  "latency_p50_s": 13.89,
+  "latency_p95_s": 17.09,
+  "avg_mass_reduction_pct": 37.03,
   "success": {
-    "n": 13.0,
+    "n": 15.0,
     "first_try_rate": 1.0,
     "within_rounds_rate": 1.0,
     "clarify_rate": 0.0
-  }
+  },
+  "min_mass_reduction_pct": 37.03
 }

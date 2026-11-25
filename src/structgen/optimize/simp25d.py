@@ -108,9 +108,20 @@ def _export_optimized_panel(
         "mesh_volume_mm3": round(volume, 1),
         "mesh_triangles": int(len(mesh.faces)),
         "mesh_watertight": bool(mesh.is_watertight),
+        "mesh_self_intersections": _self_intersections(mesh),
         "mesh_filled_fraction": round(filled_cells / (nx * ny), 3),
         "mesh_boxes": len(boxes),
     }
+
+
+def _self_intersections(mesh: Any) -> int | None:
+    """优化件也过一遍自相交检测；面数超限返回 None（由调用方标注跳过）。"""
+    try:
+        from structgen.geometry.selfcheck import count_self_intersections
+
+        return count_self_intersections(mesh)
+    except Exception:  # noqa: BLE001 - 检测失败不影响导出
+        return None
 
 
 def optimize(

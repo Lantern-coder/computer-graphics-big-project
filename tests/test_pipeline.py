@@ -31,6 +31,8 @@ def test_pipeline_generates_bundle(tmp_path, interp):
     report = json.loads((bundle.dir / "report.json").read_text(encoding="utf-8"))
     assert report["check"]["ok"] is True
     assert report["analysis"]["max_deflection_mm"] > 0
+    assert report["retry"]["max_rounds"] == 3
+    assert any(c["name"] == "self_intersection" and c["ok"] for c in report["check"]["checks"])
 
 
 def test_pipeline_clarify_returns_questions(tmp_path, interp):

@@ -16,6 +16,9 @@ const el = {
   metrics: document.getElementById("metrics"),
   panel: document.getElementById("panel"),
   tabs: document.getElementById("tabs"),
+  modifier: document.getElementById("modifier"),
+  instruction: document.getElementById("instruction"),
+  modify: document.getElementById("modify"),
 };
 
 /* ---------------- three.js ---------------- */
@@ -27,6 +30,8 @@ camera.position.set(1600, 1200, 1600);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 el.canvas.appendChild(renderer.domElement);
 
 const controls = new OrbitControls(camera, renderer.domElement);
@@ -34,22 +39,60 @@ controls.enableDamping = true;
 controls.dampingFactor = 0.08;
 controls.target.set(0, 300, 0);
 
-scene.add(new THREE.AmbientLight(0xffffff, 0.75));
-const sun = new THREE.DirectionalLight(0xffffff, 1.4);
-sun.position.set(1200, 2000, 900);
+scene.add(new THREE.AmbientLight(0xffffff, 0.55));
+scene.add(new THREE.HemisphereLight(0xcfe0ff, 0x1a1f2a, 0.5));
+const sun = new THREE.DirectionalLight(0xffffff, 1.5);
+sun.position.set(1200, 2400, 900);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.near = 10;
+sun.shadow.camera.far = 7000;
+sun.shadow.camera.left = -2600;
+sun.shadow.camera.right = 2600;
+sun.shadow.camera.top = 2600;
+sun.shadow.camera.bottom = -2600;
+sun.shadow.bias = -0.0005;
 scene.add(sun);
-const fill = new THREE.DirectionalLight(0x9fb6ff, 0.5);
+const fill = new THREE.DirectionalLight(0x9fb6ff, 0.55);
 fill.position.set(-1200, 800, -900);
 scene.add(fill);
 
 const grid = new THREE.GridHelper(4000, 20, 0x2b3446, 0x1d2430);
 scene.add(grid);
 
+// 接收阴影的隐形地面（比 y=0 低 0.5 mm，避免和模型底面 z-fighting）
+const ground = new THREE.Mesh(
+  new THREE.PlaneGeometry(6000, 6000),
+  new THREE.ShadowMaterial({ color: 0x000000, opacity: 0.32 }),
+);
+ground.rotation.x = -Math.PI / 2;
+ground.position.y = -0.5;
+ground.receiveShadow = true;
+scene.add(ground);
+
 let currentMesh = null;
 let currentRunId = null;
 let optimizedUrl = null;
 let showingOptimized = false;
 let lastReport = null;
+
+const MATERIALS = {
+  pine: { label: "原木", color: 0xd9c39a, metalness: 0.05, roughness: 0.62, opacity: 1 },
+  metal: { label: "金属", color: 0xb9c2d0, metalness: 0.82, roughness: 0.28, opacity: 1 },
+  resin: { label: "树脂", color: 0x8fd3ff, metalness: 0.12, roughness: 0.36, opacity: 0.86 },
+};
+let currentMaterial = "pine";
+
+function meshMaterial(tint) {
+  const m = MATERIALS[currentMaterial] || MATERIALS.pine;
+  return new THREE.MeshStandardMaterial({
+    color: tint ?? m.color,
+    metalness: m.metalness,
+    roughness: m.roughness,
+    transparent: m.opacity < 1,
+    opacity: m.opacity,
+  });
+}
 
 function resize() {
   const w = el.canvas.clientWidth || 800;
@@ -86,7 +129,7 @@ function frameObject(object) {
   controls.update();
 }
 
-function loadStl(url, color = 0xd9c39a) {
+function loadStl(url, tint) {
   return new Promise((resolve, reject) => {
     new STLLoader().load(
       url,
@@ -97,15 +140,12 @@ function loadStl(url, color = 0xd9c39a) {
           currentMesh.material.dispose();
         }
         geometry.computeVertexNormals();
-        const material = new THREE.MeshStandardMaterial({
-          color,
-          metalness: 0.05,
-          roughness: 0.62,
-          flatShading: false,
-        });
+        const material = meshMaterial(tint);
         currentMesh = new THREE.Mesh(geometry, material);
         // STL 单位是 mm，three 里直接按 mm 建场景
         currentMesh.position.y -= 0;
+        currentMesh.castShadow = true;
+        currentMesh.receiveShadow = true;
         scene.add(currentMesh);
         frameObject(currentMesh);
         resolve(true);
@@ -174,20 +214,66 @@ function renderMetrics(report) {
 }
 
 function renderModelBar() {
-  if (!optimizedUrl) {
+  if (!currentRunId) {
     el.modelbar.classList.add("hidden");
     el.modelbar.innerHTML = "";
     return;
   }
   el.modelbar.classList.remove("hidden");
+  const toggle = optimizedUrl
+    ? `<span class="muted">优化件已生成（面板 2.5D 挤出）：</span>
+       <button data-model="before" class="${showingOptimized ? "" : "active"}">原模型</button>
+       <button data-model="after" class="${showingOptimized ? "active" : ""}">优化件（面板）</button>`
+    : `<span class="muted">原模型（可拖动旋转）</span>`;
+  const mats = Object.entries(MATERIALS)
+    .map(
+      ([key, m]) =>
+        `<button data-material="${key}" class="${currentMaterial === key ? "active" : ""}">${m.label}</button>`,
+    )
+    .join("");
   el.modelbar.innerHTML = `
-    <span class="muted">优化件已生成（面板 2.5D 挤出）：</span>
-    <button data-model="before" class="${showingOptimized ? "" : "active"}">原模型</button>
-    <button data-model="after" class="${showingOptimized ? "active" : ""}">优化件（面板）</button>
+    ${toggle}
+    <span class="spacer"></span>
+    <span class="muted">外观</span>
+    ${mats}
+    <span class="divider"></span>
+    <button data-export title="下载当前视图的 STL">导出 STL</button>
   `;
 }
 
+function refreshMaterial() {
+  if (!currentMesh) return;
+  currentMesh.material.dispose();
+  currentMesh.material = meshMaterial(showingOptimized ? 0x86b7ff : undefined);
+}
+
+function downloadStl() {
+  if (!currentRunId) return;
+  const optimized = showingOptimized && optimizedUrl;
+  const url = optimized ? optimizedUrl : `/runs/${currentRunId}/model.stl`;
+  const name = optimized ? "optimized_panel.stl" : "model.stl";
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  step(`已导出 ${name}（${optimized ? "优化件" : "原模型"}）`);
+}
+
 el.modelbar.addEventListener("click", async (e) => {
+  const matBtn = e.target.closest("button[data-material]");
+  if (matBtn) {
+    currentMaterial = matBtn.dataset.material;
+    refreshMaterial();
+    renderModelBar();
+    step(`外观切换为「${MATERIALS[currentMaterial].label}」（只改观感，力学仍按参数里的材料计算）`);
+    return;
+  }
+  if (e.target.closest("button[data-export]")) {
+    downloadStl();
+    return;
+  }
   const btn = e.target.closest("button[data-model]");
   if (!btn || !currentRunId) return;
   const which = btn.dataset.model;
@@ -218,6 +304,15 @@ function renderPanel(data) {  const rep = data.report || {};
     <h4>解析出的参数</h4>
     <p>${(data.params_human || "").replace(/\n/g, "<br>")}</p>
     <pre>${JSON.stringify(params, null, 2)}</pre>
+    ${
+      rep.modify
+        ? `<h4>微调溯源</h4>
+           ${kv("指令", rep.modify.instruction || "—")}
+           ${kv("来源 run", rep.modify.base_run_id || "—")}
+           ${kv("腿截面", `${rep.modify.from_mm} → ${rep.modify.to_mm} mm`)}
+           ${kv("载荷保持", `${rep.modify.kept_load_kg} kg`)}`
+        : ""
+    }
     <h4>校验结果</h4>
     ${checks || '<p class="muted">无</p>'}
     <h4>力学结论</h4>
@@ -269,6 +364,21 @@ el.tabs.addEventListener("click", (e) => {
   showTab(btn.dataset.view, el.panel.dataset.runId);
 });
 
+async function renderRun(data) {
+  currentRunId = data.run_id;
+  lastReport = data.report || {};
+  showingOptimized = false;
+  const opt = lastReport.optimize || {};
+  optimizedUrl = opt.optimized_stl ? `/runs/${data.run_id}/optimize/optimized_panel.stl` : null;
+  renderModelBar();
+  await loadStl(`/runs/${data.run_id}/model.stl`);
+  renderMetrics(lastReport);
+  renderPanel(data);
+  el.panel.dataset.runId = data.run_id;
+  switchView("model");
+  loadCode(data.run_id);
+}
+
 el.form.addEventListener("submit", async (e) => {
   e.preventDefault();
   const prompt = el.prompt.value.trim();
@@ -306,24 +416,62 @@ el.form.addEventListener("submit", async (e) => {
     }
 
     const seconds = ((performance.now() - t0) / 1000).toFixed(1);
+    await renderRun(data);
     bubble(`生成完成，用时 ${seconds} s。左图可拖动旋转，顶部可切换「原模型 / 优化件」，右上角可切云图与材料分布。`);
-    currentRunId = data.run_id;
-    lastReport = data.report || {};
-    showingOptimized = false;
-    const opt = lastReport.optimize || {};
-    optimizedUrl = opt.optimized_stl ? `/runs/${data.run_id}/optimize/optimized_panel.stl` : null;
-    renderModelBar();
-    await loadStl(`/runs/${data.run_id}/model.stl`);
-    renderMetrics(lastReport);
-    renderPanel(data);
-    el.panel.dataset.runId = data.run_id;
-    switchView("model");
-    loadCode(data.run_id);
   } catch (err) {
     pending.remove();
     bubble(`出错了：${err.message}`, "bot");
   } finally {
     el.send.disabled = false;
+  }
+});
+
+/* ---------------- 约束式微调（P1）：保持载荷，只改尺寸 ---------------- */
+el.modifier.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const instruction = el.instruction.value.trim();
+  if (!instruction) return;
+  if (!currentRunId) {
+    bubble("先跑一次生成，再对结果做微调。", "bot");
+    return;
+  }
+  bubble(instruction, "user");
+  el.modify.disabled = true;
+  const pending = step("约束式微调：保持载荷与安全系数，重算截面并完整重跑…");
+  try {
+    const r = await fetch("/api/modify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ run_id: currentRunId, instruction }),
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.detail || `HTTP ${r.status}`);
+    pending.remove();
+    (data.events || []).forEach((ev) => {
+      const ok = ev.status === "ok" ? "✓" : ev.status === "fail" ? "✗" : "·";
+      step(`${ok} ${ev.step}　${ev.detail || ""}`);
+    });
+    if (data.status !== "ok") {
+      const qs = (data.report && data.report.parse && data.report.parse.clarify_questions) || [];
+      bubble(`微调没有生效：${qs.join("；") || "参数不成立"}`, "bot");
+      return;
+    }
+    await renderRun(data);
+    const plan = data.modify_plan || {};
+    if (plan.from_mm) {
+      bubble(
+        `微调完成：腿 ${plan.from_mm} → ${plan.to_mm} mm，载荷仍 ${plan.kept_load_kg} kg，` +
+          `安全系数 ${Number(plan.safety_at_best).toFixed(1)}（目标 ${plan.target_safety ?? "—"}）。`,
+      );
+    } else {
+      bubble("微调完成，结果已重新计算。");
+    }
+    el.instruction.value = "";
+  } catch (err) {
+    pending.remove();
+    bubble(`微调失败：${err.message}`, "bot");
+  } finally {
+    el.modify.disabled = false;
   }
 });
 
@@ -340,11 +488,14 @@ async function loadExisting(runId) {
   lastReport = report;
   const opt = report.optimize || {};
   optimizedUrl = opt.optimized_stl ? `/runs/${runId}/optimize/optimized_panel.stl` : null;
-  showingOptimized = new URLSearchParams(window.location.search).get("view") === "opt" && !!optimizedUrl;
+  const qs = new URLSearchParams(window.location.search);
+  const mat = qs.get("material");
+  if (mat && MATERIALS[mat]) currentMaterial = mat;
+  showingOptimized = qs.get("view") === "opt" && !!optimizedUrl;
   renderModelBar();
   await loadStl(
     showingOptimized ? optimizedUrl : `/runs/${runId}/model.stl`,
-    showingOptimized ? 0x86b7ff : 0xd9c39a,
+    showingOptimized ? 0x86b7ff : undefined,
   );
   renderMetrics(report);
   renderPanel({ report, params, params_human: report.params_human || "" });
