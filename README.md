@@ -8,7 +8,7 @@
 
 **别人生成的是模型，我们生成的是结构。**
 
-一句话（中文）→ 结构化参数 → 模板化 CadQuery 代码 → 沙箱执行出 STL → 网格校验（失败自动回灌重试）→ 梁-板力学近似 + 云图 → SIMP 2.5D 拓扑优化 → 浏览器里看模型、看云图、看参数。
+一句话（中文）→ 结构化参数 → 模板化 CadQuery 代码 → 沙箱执行出 STL → 网格校验（8 项，失败自动回灌重试）→ 梁-板力学近似 + 云图 → SIMP 2.5D 拓扑优化 → 浏览器里看模型、看云图、看参数，切换材质/导出 STL。
 
 ---
 
@@ -83,7 +83,7 @@ src/structgen/   schema(参数契约) llm(解析/修复) geometry(模板/代码/
                  analysis(梁-板/云图) optimize(SIMP) render api pipeline cli
 web/             Vite + three.js：对话、3D 视口、参数面板
 tests/           schema / parser / analysis / sandbox / pipeline / geometry
-eval/            20 条提示词 + 成功率/时延统计
+eval/            22 条提示词 + 成功率/时延统计
 scripts/         verify_env / dev / rollback / secret_check
 docs/            选题需求、架构、方法（误差声明）、演示脚本、项目报告、排期、ADR、CHANGELOG
 configs/         默认配置、材料库、提示词版本
@@ -96,14 +96,17 @@ configs/         默认配置、材料库、提示词版本
 | 验收项 | 状态 | 证据 |
 | --- | --- | --- |
 | 一句话 → 参数 → 模型 | ✅ | `python -m structgen run …` |
-| 三步校验（水密/包围盒/单壳体）+ 壁厚 | ✅ | `report.json → check.checks` |
-| 报错回灌重试（≤3 轮） | ✅ 真实 LLM 已接，20 条评测一次成功率 100% | `trace.jsonl` |
+| 八项校验（水密/包围盒/单壳体/壁厚/自相交…） | ✅ | `report.json → check.checks` |
+| 报错回灌重试（≤3 轮） | ✅ 真实 LLM 已接，22 条评测一次成功率 100% | `trace.jsonl`、`report.retry` |
 | 力学近似 + 云图 | ✅ | `stress.png`，`docs/method.md` 误差声明 |
 | 手算对照 ≤15% | ✅（实测 0.00%） | `python -m structgen handcalc` |
 | SIMP 2.5D 优化 + 优化件网格 | ✅ 质量 −37.0%、挠度 +6.0%，导出水密 STL/GLB | `optimize/optimized_panel.stl` |
-| 20 条评测（LLM 模式 v4-flash） | ✅ match 100%、一次成功率 100%、p50 9.9s | `eval/report/summary.md` |
+| 22 条评测（LLM 模式 v4-flash，含优化） | ✅ match 100%、一次/三轮内 100%、平均减重 37.0%、p50 13.9s | `eval/report/summary.md` |
 | 界面同屏 | ✅ 模型 / 云图 / 参数 / 代码 / 原模型↔优化件切换 | `web/` |
-| 单测 | ✅ 36 条全绿（含 4 条 cadquery 几何） | `pytest` |
+| P1 约束式微调（保持载荷） | ✅ 腿 40→30 mm，`report.modify` 可溯源 | `/api/modify`、界面「微调」 |
+| P1 材质与光照 | ✅ 原木 / 金属 / 树脂 + 阴影 | 工具条「外观」 |
+| P1 一键导出 STL | ✅ 当前视图（原模型或优化件） | 工具条「导出 STL」 |
+| 单测 | ✅ 40 条全绿（含 4 条 cadquery 几何） | `pytest` |
 
 **重要声明**：力学模型是工程近似，用于方案比较，不作为设计定案。详见 `docs/method.md`。
 

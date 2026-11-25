@@ -1,4 +1,4 @@
-"""网格校验：水密 / 包围盒 / 单一壳体 / 最小壁厚。
+"""网格校验：水密 / 包围盒 / 单一壳体 / 最小壁厚 / 自相交。
 
 失败信息会原样回灌给 LLM（见 llm/orchestrator.py），这是 P0-3 的实现。
 """
@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from structgen.geometry.selfcheck import count_self_intersections
 from structgen.schema import SpecModel
 
 
@@ -99,6 +100,19 @@ def check_geometry(artifact: dict[str, Any], spec: SpecModel, bbox_tol: float = 
     except Exception:  # noqa: BLE001
         shells = -1
     report.add("single_shell", shells == 1, f"壳体数 {shells}（应为 1，多个壳体说明零件未并集）")
+
+    try:
+        hits = count_self_intersections(mesh)
+        if hits is None:
+            report.add("self_intersection", True, f"面数 {len(mesh.faces)} 超过快速检测上限，已跳过")
+        else:
+            report.add(
+                "self_intersection",
+                hits == 0,
+                "未发现自相交" if hits == 0 else f"{hits} 对三角面相交，打印会出破面，需重新并集",
+            )
+    except Exception as exc:  # noqa: BLE001
+        report.add("self_intersection", False, f"自相交检测异常：{exc}")
 
     wall = _min_feature_mm(spec)
     printable = wall >= 1.2

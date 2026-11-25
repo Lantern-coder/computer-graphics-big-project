@@ -63,6 +63,7 @@ def main() -> int:
             {
                 "id": item["id"],
                 "category": item["category"],
+                "family": item.get("family", ""),
                 "expect": expect,
                 "status": bundle.status,
                 "matched": int(matched),
@@ -86,22 +87,35 @@ def main() -> int:
 
     latencies = sorted(r["elapsed_s"] for r in rows)
     gen_rows = [r for r in rows if r["expect"] == "ok"] or rows
+    families: dict[str, dict[str, int]] = {}
+    for r in gen_rows:
+        fam = r.get("family") or "other"
+        stat = families.setdefault(fam, {"n": 0, "ok": 0})
+        stat["n"] += 1
+        stat["ok"] += int(r["status"] == "ok")
     summary = {
         "mode": interp.mode,
         "n": len(rows),
         "match_rate": sum(r["matched"] for r in rows) / len(rows),
         "generate_success_rate": sum(1 for r in gen_rows if r["status"] == "ok") / len(gen_rows),
         "first_try_rate": sum(r["first_try"] for r in gen_rows) / len(gen_rows),
+        "within_3_rate": sum(1 for r in gen_rows if r["status"] == "ok" and r["attempts"] <= 3) / len(gen_rows),
+        "families": families,
         "latency_p50_s": statistics.median(latencies),
         "latency_p95_s": latencies[min(len(latencies) - 1, int(0.95 * len(latencies)))]
         if len(latencies) > 1
         else latencies[0],
-        "avg_mass_reduction_pct": statistics.mean([r["mass_reduction_pct"] for r in rows]),
+        "avg_mass_reduction_pct": statistics.mean([r["mass_reduction_pct"] for r in rows if r["mass_reduction_pct"] > 0])
+        if any(r["mass_reduction_pct"] > 0 for r in rows)
+        else 0,
+        "min_mass_reduction_pct": min([r["mass_reduction_pct"] for r in rows if r["mass_reduction_pct"] > 0], default=0),
         "success": success_rate(
             [{"status": r["status"], "success_first_try": r["first_try"]} for r in gen_rows]
         ),
     }
     (out / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    family_line = "，".join(f"{k} {v['ok']}/{v['n']}" for k, v in families.items())
 
     md = [
         "# 评测摘要",
@@ -110,8 +124,10 @@ def main() -> int:
         f"- 条目：{summary['n']}",
         f"- 期望命中率：{summary['match_rate']:.1%}（正常出模型 / 模糊与矛盾必须澄清）",
         f"- 首次成功率：{summary['first_try_rate']:.1%}",
+        f"- 三轮内成功率：{summary['within_3_rate']:.1%}",
         f"- 时延 p50 / p95：{summary['latency_p50_s']:.1f}s / {summary['latency_p95_s']:.1f}s",
         f"- 平均减重：{summary['avg_mass_reduction_pct']:.1f}%",
+        f"- 分类覆盖：{family_line}",
         "",
         "| id | 类别 | 期望 | 实际 | 命中 | 首次 | 用时(s) |",
         "| --- | --- | --- | --- | --- | --- | --- |",

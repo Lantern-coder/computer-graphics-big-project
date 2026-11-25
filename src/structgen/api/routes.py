@@ -108,6 +108,22 @@ def modify(req: ModifyRequest) -> dict:
     if report_path.exists():
         prompt = json.loads(report_path.read_text(encoding="utf-8")).get("prompt", prompt)
     bundle = run(f"{prompt}｜调整：{req.instruction}", out_root=RUNS_DIR, spec_override=new_spec)
+    meta = {
+        "base_run_id": req.run_id,
+        "instruction": req.instruction,
+        "from_mm": plan["from_mm"],
+        "to_mm": plan["to_mm"],
+        "kept_load_kg": plan["kept_load_kg"],
+        "safety_at_best": plan["safety_at_best"],
+        "target_safety": plan.get("target_safety"),
+        "history": plan.get("history", []),
+        "note": plan.get("note", ""),
+    }
+    bundle.report["modify"] = meta
+    (bundle.dir / "report.json").write_text(
+        json.dumps(bundle.report, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
     payload = bundle.to_dict()
+    payload["report"] = bundle.report
     payload["modify_plan"] = {k: v for k, v in plan.items() if k != "spec"}
     return payload

@@ -46,6 +46,7 @@ def thin_legs(spec: SpecModel, target_ratio: float = 0.75, steps: int = 8) -> di
         "to_mm": best,
         "target_mm": target,
         "safety_at_best": best_safety,
+        "target_safety": spec.safety_factor,
         "kept_load_kg": spec.load_kg,
         "history": history,
         "spec": updated.model_dump(),

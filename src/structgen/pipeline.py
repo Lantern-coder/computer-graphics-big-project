@@ -187,9 +187,16 @@ def run(
         pass
 
     bundle.status = "ok" if (build_res and check and check.ok) else "build_failed"
+    first_try = bool(check and check.ok and attempts == 1)
     bundle.report = {
         "attempts": attempts,
-        "first_try_success": bool(check and check.ok and attempts == 1),
+        "first_try_success": first_try,
+        "retry": {
+            "max_rounds": max_rounds,
+            "attempts": attempts,
+            "first_try_success": first_try,
+            "success_within_max_rounds": bool(check and check.ok),
+        },
         "build": {k: v for k, v in (build_res.to_dict() if build_res else {}).items() if k not in {"code", "layout"}},
         "check": check.to_dict() if check else {},
         "analysis": {k: v for k, v in analysis.items() if k != "field"},
