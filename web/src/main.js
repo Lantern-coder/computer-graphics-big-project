@@ -45,6 +45,10 @@ const grid = new THREE.GridHelper(4000, 20, 0x2b3446, 0x1d2430);
 scene.add(grid);
 
 let currentMesh = null;
+let currentRunId = null;
+let optimizedUrl = null;
+let showingOptimized = false;
+let lastReport = null;
 
 function resize() {
   const w = el.canvas.clientWidth || 800;
@@ -74,7 +78,7 @@ function frameObject(object) {
   controls.update();
 }
 
-function loadStl(url) {
+function loadStl(url, color = 0xd9c39a) {
   return new Promise((resolve, reject) => {
     new STLLoader().load(
       url,
@@ -86,7 +90,7 @@ function loadStl(url) {
         }
         geometry.computeVertexNormals();
         const material = new THREE.MeshStandardMaterial({
-          color: 0xd9c39a,
+          color,
           metalness: 0.05,
           roughness: 0.62,
           flatShading: false,
@@ -152,17 +156,37 @@ function renderMetrics(report) {
   const a = report.analysis || {};
   const o = report.optimize || {};
   const pass = a.passes;
+  const toggle = optimizedUrl
+    ? `<div class="model-toggle">
+         <button data-model="before" class="${showingOptimized ? "" : "active"}">原模型</button>
+         <button data-model="after" class="${showingOptimized ? "active" : ""}">优化件（面板）</button>
+       </div>`
+    : "";
   el.metrics.innerHTML = `
     <div>挠度 <b>${fmt(a.max_deflection_mm, 3)}</b> mm</div>
     <div>应力 <b>${fmt(a.max_stress_mpa, 2)}</b> MPa</div>
     <div>安全系数 <b class="${pass ? "good" : "warn"}">${fmt(a.safety_factor, 1)}</b> / 目标 ${fmt(a.target_safety, 1)}</div>
     <div>质量 <b>${fmt((o.mass_total_before_g || 0) / 1000, 2)}</b> → <b>${fmt((o.mass_total_after_g || 0) / 1000, 2)}</b> kg</div>
     <div>减重 <b class="${o.passes_mass ? "good" : "warn"}">${fmt(o.mass_reduction_pct, 1)}%</b>　挠度 <b class="${o.passes_deflection ? "good" : "warn"}">${o.deflection_change_pct >= 0 ? "+" : ""}${fmt(o.deflection_change_pct, 1)}%</b></div>
+    ${toggle}
   `;
 }
 
-function renderPanel(data) {
-  const rep = data.report || {};
+el.metrics.addEventListener("click", async (e) => {
+  const btn = e.target.closest("button[data-model]");
+  if (!btn || !currentRunId) return;
+  const which = btn.dataset.model;
+  showingOptimized = which === "after";
+  switchView("model");
+  if (showingOptimized && optimizedUrl) {
+    await loadStl(optimizedUrl, 0x86b7ff);
+  } else {
+    await loadStl(`/runs/${currentRunId}/model.stl`);
+  }
+  renderMetrics(lastReport || {});
+});
+
+function renderPanel(data) {  const rep = data.report || {};
   const params = data.params || {};
   const check = rep.check || {};
   const ana = rep.analysis || {};
@@ -263,8 +287,13 @@ el.form.addEventListener("submit", async (e) => {
 
     const seconds = ((performance.now() - t0) / 1000).toFixed(1);
     bubble(`生成完成，用时 ${seconds} s。左图可拖动旋转，右上角可切换云图与材料分布。`);
+    currentRunId = data.run_id;
+    lastReport = data.report || {};
+    showingOptimized = false;
+    const opt = lastReport.optimize || {};
+    optimizedUrl = opt.optimized_stl ? `/runs/${data.run_id}/optimize/optimized_panel.stl` : null;
     await loadStl(`/runs/${data.run_id}/model.stl`);
-    renderMetrics(data.report || {});
+    renderMetrics(lastReport);
     renderPanel(data);
     el.panel.dataset.runId = data.run_id;
     switchView("model");

@@ -49,6 +49,70 @@ def _save_density_png(density: np.ndarray, path: Path, title: str) -> str:
     return str(path)
 
 
+def _row_runs(density: np.ndarray, threshold: float) -> list[tuple[float, float, float, float]]:
+    """把阈值化后的密度场按"行内连续段"合并成矩形块，返回 (cx, cy, len_x, len_y)（单位：格）。"""
+    ny, nx = density.shape
+    runs: list[tuple[float, float, float, float]] = []
+    for j in range(ny):
+        row = density[j] > threshold
+        i = 0
+        while i < nx:
+            if not row[i]:
+                i += 1
+                continue
+            k = i
+            while k + 1 < nx and row[k + 1]:
+                k += 1
+            runs.append((i + (k - i + 1) / 2.0, j + 0.5, float(k - i + 1), 1.0))
+            i = k + 1
+    return runs
+
+
+def _export_optimized_panel(
+    density: np.ndarray, a: float, b: float, t_after: float, out: Path, threshold: float
+) -> dict[str, Any]:
+    """把 2.5D 优化结果挤出成网格，导出 STL / GLB，供预览器切换显示优化件。"""
+    import trimesh
+
+    ny, nx = density.shape
+    dx, dy = a / nx, b / ny
+    runs = _row_runs(density, threshold)
+    boxes = []
+    for cx, cy, lx, ly in runs:
+        box = trimesh.creation.box(extents=(lx * dx, ly * dy, t_after))
+        box.apply_translation((cx * dx - a / 2.0, cy * dy - b / 2.0, t_after / 2.0))
+        boxes.append(box)
+    # 行段数量通常 100~600，先拼接；能并集且规模不大时再做布尔并集（更干净的水密网格）
+    mesh = trimesh.util.concatenate(boxes)
+    if len(boxes) <= 400:
+        try:
+            merged = trimesh.boolean.union(boxes, engine="manifold")
+            if merged is not None and len(merged.faces) > 0:
+                mesh = merged
+        except Exception:  # noqa: BLE001 - 布尔失败就退回拼接，不影响主流程
+            pass
+    mesh.merge_vertices()
+
+    filled_cells = sum(lx * ly for _, _, lx, ly in runs)
+    volume = float(filled_cells * dx * dy * t_after)
+    stl_path = out / "optimized_panel.stl"
+    glb_path = out / "optimized_panel.glb"
+    mesh.export(stl_path)
+    try:
+        mesh.export(glb_path)
+    except Exception:  # noqa: BLE001 - GLB 导出失败不影响 STL
+        glb_path = None
+    return {
+        "optimized_stl": str(stl_path),
+        "optimized_glb": str(glb_path) if glb_path else None,
+        "mesh_volume_mm3": round(volume, 1),
+        "mesh_triangles": int(len(mesh.faces)),
+        "mesh_watertight": bool(mesh.is_watertight),
+        "mesh_filled_fraction": round(filled_cells / (nx * ny), 3),
+        "mesh_boxes": len(boxes),
+    }
+
+
 def optimize(
     spec: SpecModel,
     analysis: dict[str, Any],
@@ -62,6 +126,10 @@ def optimize(
     iters = int(cfg.get("iterations", 30))
     penal = float(cfg.get("penal", 3.0))
     rmin = float(cfg.get("filter_radius", 1.5))
+    target_ratio = float(cfg.get("deflection_target", 1.06))
+    scale_max = float(cfg.get("thickness_scale_max", 1.35))
+    mesh_thr = float(cfg.get("mesh_threshold", 0.5))
+    export_mesh = bool(cfg.get("export_mesh", True))
 
     a, b, t, label = panel_of(spec)
     rho = get_material(spec.material.value).rho_g_mm3
@@ -76,9 +144,8 @@ def optimize(
     ratio = disp1 / disp0
 
     # 挤出厚度是可调设计变量：板弯曲刚度 ∝ t³，
-    # 因此按 (ratio / 允许增幅)^(1/3) 加厚，把挠度守回 +10% 以内。
-    allowed_ratio = 1.10
-    lambda_t = 1.0 if ratio <= allowed_ratio else min((ratio / allowed_ratio) ** (1.0 / 3.0), 1.35)
+    # 因此按 (ratio / 目标增幅)^(1/3) 加厚，把挠度守回目标以内（默认 +6%，低于验收线 +10%）。
+    lambda_t = 1.0 if ratio <= target_ratio else min((ratio / target_ratio) ** (1.0 / 3.0), scale_max)
     thickness_after = t * lambda_t
     residual_ratio = ratio / lambda_t ** 3
 
@@ -92,7 +159,15 @@ def optimize(
     out.mkdir(parents=True, exist_ok=True)
     png = _save_density_png(opt["density"], out / "density.png", f"{label} SIMP 材料分布（体积分数 {volfrac:.2f}）")
 
-    thr = 0.5
+    mesh_info: dict[str, Any] = {}
+    if export_mesh:
+        try:
+            mesh_info = _export_optimized_panel(opt["density"], a, b, thickness_after, out, mesh_thr)
+            mesh_info["mesh_mass_g"] = round(mesh_info["mesh_volume_mm3"] * rho, 1)
+        except Exception as exc:  # noqa: BLE001 - 网格导出失败不影响指标与主流程
+            mesh_info = {"mesh_error": f"{type(exc).__name__}: {exc}"}
+
+    thr = mesh_thr
     filled = float((opt["density"] > thr).mean())
     return {
         "backend": "simp25d",
@@ -118,6 +193,7 @@ def optimize(
         "deflection_change_pct": (residual_ratio - 1.0) * 100.0,
         "compliance_history": opt["compliance_history"],
         "density_png": png,
+        **mesh_info,
         "passes_mass": mass_reduction >= 0.20,
         "passes_deflection": (residual_ratio - 1.0) <= 0.1001,
         "note": (

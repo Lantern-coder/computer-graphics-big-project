@@ -18,6 +18,10 @@ optimize:
   iterations: 30
   penal: 3.0
   filter_radius: 1.5
+  deflection_target: 1.06   # 目标：挠度增幅不超过 6%，给验收线（10%）留余量
+  thickness_scale_max: 1.35
+  mesh_threshold: 0.5       # 密度阈值，> 该值视为保留材料
+  export_mesh: true
 
 llm:
   provider: openai-compatible
