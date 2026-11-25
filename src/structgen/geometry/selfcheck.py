@@ -131,7 +131,7 @@ def count_self_intersections(mesh: Any, max_faces: int = _MAX_FACES) -> int | No
         hit |= _seg_hits_tri(a[:, k], a[:, (k + 1) % 3], b[:, 0], b[:, 1], b[:, 2])
         hit |= _seg_hits_tri(b[:, k], b[:, (k + 1) % 3], a[:, 0], a[:, 1], a[:, 2])
 
-    # 共面情况：法向平行且平面重合，再做 2D 重叠
+    # 法向、共面判定
     na = np.cross(a[:, 1] - a[:, 0], a[:, 2] - a[:, 0])
     nb = np.cross(b[:, 1] - b[:, 0], b[:, 2] - b[:, 0])
     la = np.linalg.norm(na, axis=1)
@@ -142,8 +142,22 @@ def count_self_intersections(mesh: Any, max_faces: int = _MAX_FACES) -> int | No
     nb = nb / lb[:, None]
     cross = np.linalg.norm(np.cross(na, nb), axis=1)
     plane_dist = np.abs(np.einsum("ij,ij->i", na, b[:, 0] - a[:, 0]))
-    candidate = (cross < 1e-3) & (plane_dist < 1e-4)
-    if candidate.any():
-        hit[candidate] |= _coplanar_overlap(a[candidate, 0], a[candidate, 1], a[candidate, 2], b[candidate, 0], b[candidate, 1], b[candidate, 2])
+    coplanar = (cross < 1e-3) & (plane_dist < 1e-4)
+
+    # 非共面时只保留“真正穿透”：两块三角面必须各自跨在对方平面的两侧。
+    # 仅共边/T 形接点（例如桥墩顶面与桥面底面相贴）不算自相交。
+    da = np.einsum("ij,ij->i", np.repeat(nb[:, None, :], 3, axis=1).reshape(-1, 3), (a - b[:, 0, :][:, None, :]).reshape(-1, 3)).reshape(-1, 3)
+    db = np.einsum("ij,ij->i", np.repeat(na[:, None, :], 3, axis=1).reshape(-1, 3), (b - a[:, 0, :][:, None, :]).reshape(-1, 3)).reshape(-1, 3)
+    straddle_a = (da > _EPS).any(axis=1) & (da < -_EPS).any(axis=1)
+    straddle_b = (db > _EPS).any(axis=1) & (db < -_EPS).any(axis=1)
+    proper = straddle_a & straddle_b & ~coplanar
+    hit = (hit & proper)
+
+    # 共面情况：平面重合且法向平行，再做 2D 重叠（仅接触不算）
+    if coplanar.any():
+        hit[coplanar] |= _coplanar_overlap(
+            a[coplanar, 0], a[coplanar, 1], a[coplanar, 2],
+            b[coplanar, 0], b[coplanar, 1], b[coplanar, 2],
+        )
 
     return int(hit.sum())
