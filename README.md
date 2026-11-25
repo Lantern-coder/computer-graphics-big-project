@@ -47,16 +47,18 @@ copy .env.example .env      # Windows
 python -m structgen run "做一张 1.2 米长、0.6 米深、承重 30 公斤、四条腿、极简风原木餐桌"
 ```
 
-产物在 `runs/<时间>-<提示词>/`：`model.stl` `model.step` `model.glb` `model_code.py` `params.json` `report.json` `trace.jsonl` `stress.png` `views.png` `optimize/density.png`。
+产物在 `runs/<时间>-<提示词>/`：`model.stl` `model.step` `model.glb` `model_code.py` `params.json` `report.json` `trace.jsonl` `stress.png` `views.png` `optimize/density.png` `optimize/optimized_panel.stl`。
 
 ### 开界面
 
 ```bash
-python -m structgen serve          # 后端 8000
-cd web && npm install && npm run dev   # 前端 5173（代理到 8000）
+python -m structgen serve          # 单进程：API + 已构建的前端，都在 8000
+# 浏览器打开 http://127.0.0.1:8000
 ```
 
-或单进程演示：`cd web && npm run build`，然后只跑 `python -m structgen serve`，访问 `http://127.0.0.1:8000`。
+改前端才需要热更新：`cd web && npm install && npm run dev`（5173 代理到 8000）。
+
+**第一次生成会慢（45–50 秒）**，那是 cadquery/OCCT 首次加载；之后每次 10–18 秒。演示前先随便生成一条预热。
 
 ---
 
@@ -95,12 +97,12 @@ configs/         默认配置、材料库、提示词版本
 | --- | --- | --- |
 | 一句话 → 参数 → 模型 | ✅ | `python -m structgen run …` |
 | 三步校验（水密/包围盒/单壳体）+ 壁厚 | ✅ | `report.json → check.checks` |
-| 报错回灌重试（≤3 轮） | ✅ 框架就绪，真实 LLM 待接 key | `trace.jsonl` |
+| 报错回灌重试（≤3 轮） | ✅ 真实 LLM 已接，20 条评测一次成功率 100% | `trace.jsonl` |
 | 力学近似 + 云图 | ✅ | `stress.png`，`docs/method.md` 误差声明 |
-| 手算对照 ≤15% | ✅（实测 1% 量级） | `python -m structgen handcalc` |
-| SIMP 2.5D 优化 | ✅ 质量 −37.8%、挠度 +10.0% | `optimize/density.png` |
-| 20 条评测 | ✅ match 100%、一次成功率 100%、p50 7.1s | `python eval/run_eval.py` |
-| 界面同屏 | ✅ 模型 / 云图 / 参数面板 / 代码 | `web/` |
+| 手算对照 ≤15% | ✅（实测 0.00%） | `python -m structgen handcalc` |
+| SIMP 2.5D 优化 + 优化件网格 | ✅ 质量 −37.0%、挠度 +6.0%，导出水密 STL/GLB | `optimize/optimized_panel.stl` |
+| 20 条评测（LLM 模式 v4-flash） | ✅ match 100%、一次成功率 100%、p50 9.9s | `eval/report/summary.md` |
+| 界面同屏 | ✅ 模型 / 云图 / 参数 / 代码 / 原模型↔优化件切换 | `web/` |
 | 单测 | ✅ 36 条全绿（含 4 条 cadquery 几何） | `pytest` |
 
 **重要声明**：力学模型是工程近似，用于方案比较，不作为设计定案。详见 `docs/method.md`。
