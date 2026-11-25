@@ -63,3 +63,20 @@ def test_pipeline_with_optimize(tmp_path, interp):
     assert opt["backend"] in {"simp25d", "heuristic"}
     assert opt["mass_reduction_pct"] > 0
     assert Path(opt["density_png"]).exists()
+    if opt["backend"] == "simp25d":
+        # 验收线：减重 ≥20%，挠度增幅 ≤10%（默认目标 6%，留余量）
+        assert opt["mass_reduction_pct"] >= 20.0
+        assert opt["deflection_change_pct"] <= 10.0
+        assert opt["passes_mass"] and opt["passes_deflection"]
+        # 优化件网格必须能导出，且尺寸对齐面板域
+        stl = Path(opt["optimized_stl"])
+        assert stl.exists() and stl.stat().st_size > 10_000
+        a, b = opt["domain_mm"]
+        import trimesh
+
+        mesh = trimesh.load(stl)
+        bounds = mesh.bounds
+        assert abs((bounds[1][0] - bounds[0][0]) - a) < max(2.0, a * 0.02)
+        assert abs((bounds[1][1] - bounds[0][1]) - b) < max(2.0, b * 0.02)
+        assert abs(bounds[0][2]) < 0.5
+        assert abs((bounds[1][2] - bounds[0][2]) - opt["thickness_after_mm"]) < 1.0
