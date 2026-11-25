@@ -71,6 +71,49 @@ def generate(req: GenerateRequest) -> dict:
     return bundle.to_dict()
 
 
+@router.get("/runs")
+def list_runs(limit: int = 30) -> dict:
+    """最近生成记录，供界面「模型库」使用。只读 report/params，不加载网格。"""
+    items: list[dict] = []
+    limit = max(1, min(limit, 100))
+    if RUNS_DIR.exists():
+        dirs = sorted(
+            (p for p in RUNS_DIR.iterdir() if p.is_dir() and (p / "report.json").exists()),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        for path in dirs:
+            if len(items) >= limit:
+                break
+            try:
+                report = json.loads((path / "report.json").read_text(encoding="utf-8"))
+                params = (
+                    json.loads((path / "params.json").read_text(encoding="utf-8"))
+                    if (path / "params.json").exists()
+                    else {}
+                )
+            except (OSError, json.JSONDecodeError):
+                continue
+            opt = report.get("optimize") or {}
+            ana = report.get("analysis") or {}
+            build = report.get("build") or {}
+            items.append(
+                {
+                    "run_id": path.name,
+                    "prompt": report.get("prompt") or path.name,
+                    "status": report.get("status", "ok"),
+                    "type": params.get("type"),
+                    "material": params.get("material"),
+                    "load_kg": params.get("load_kg"),
+                    "mass_kg": round((build.get("mass_g") or ana.get("mass_g") or 0) / 1000, 2),
+                    "has_optimize": bool(opt.get("optimized_stl")),
+                    "mass_reduction_pct": opt.get("mass_reduction_pct"),
+                    "mtime": path.stat().st_mtime,
+                }
+            )
+    return {"items": items}
+
+
 @router.get("/runs/{run_id}")
 def get_run(run_id: str) -> dict:
     path = RUNS_DIR / run_id / "report.json"
