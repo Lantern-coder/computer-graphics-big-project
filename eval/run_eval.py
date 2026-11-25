@@ -28,6 +28,14 @@ def load_items(limit: int | None = None) -> list[dict]:
     return items[:limit] if limit else items
 
 
+def _rel(path: Path | str) -> str:
+    """落盘时用仓库内相对路径，避免把本机绝对路径写进公开仓库。"""
+    try:
+        return Path(path).resolve().relative_to(PROJECT_ROOT.resolve()).as_posix()
+    except ValueError:
+        return Path(path).name
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--limit", type=int, default=None)
@@ -64,7 +72,7 @@ def main() -> int:
                 "total_ms": (bundle.timing or {}).get("total", 0),
                 "mass_reduction_pct": round(opt.get("mass_reduction_pct", 0), 2),
                 "deflection_change_pct": round(opt.get("deflection_change_pct", 0), 2),
-                "run_dir": str(bundle.dir),
+                "run_dir": _rel(bundle.dir),
             }
         )
         print(f"  {item['id']} {bundle.status:<10} matched={matched} {elapsed:5.1f}s")

@@ -1,11 +1,11 @@
 {
-  "mode": "rules",
+  "mode": "llm",
   "n": 20,
   "match_rate": 1.0,
   "generate_success_rate": 1.0,
   "first_try_rate": 1.0,
-  "latency_p50_s": 7.109999999999999,
-  "latency_p95_s": 11.01,
+  "latency_p50_s": 9.899999999999999,
+  "latency_p95_s": 15.05,
   "avg_mass_reduction_pct": 0,
   "success": {
     "n": 13.0,
