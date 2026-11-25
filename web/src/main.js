@@ -73,11 +73,15 @@ function frameObject(object) {
   const box = new THREE.Box3().setFromObject(object);
   const size = box.getSize(new THREE.Vector3());
   const center = box.getCenter(new THREE.Vector3());
-  const radius = Math.max(size.x, size.y, size.z) * 0.9 + 1;
+  const radius = Math.max(size.length() * 0.5 * 1.06, 1);
+  const halfFovV = THREE.MathUtils.degToRad(camera.fov) / 2;
+  const halfFovH = Math.atan(Math.tan(halfFovV) * camera.aspect);
+  const dist = (radius / Math.sin(Math.min(halfFovV, halfFovH))) * 1.08;
+  const dir = new THREE.Vector3(1, 0.82, 1).normalize();
   controls.target.copy(center);
-  camera.position.set(center.x + radius * 1.1, center.y + radius * 0.85, center.z + radius * 1.1);
-  camera.near = radius / 100;
-  camera.far = radius * 100;
+  camera.position.copy(center).add(dir.multiplyScalar(dist));
+  camera.near = Math.max(dist - radius * 2, radius / 1000);
+  camera.far = dist + radius * 6;
   camera.updateProjectionMatrix();
   controls.update();
 }
