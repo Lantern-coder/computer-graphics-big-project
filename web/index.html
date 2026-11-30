@@ -141,6 +141,34 @@
               <div id="volumeMeta" class="volume-meta">—</div>
             </div>
 
+            <div id="processPanel" class="process-panel hidden" hidden>
+              <div class="process-head">
+                <strong>SIMP 优化过程</strong>
+                <span>marching squares · 2.5D</span>
+                <button id="processClose" class="tiny-icon" title="关闭" aria-label="关闭">
+                  <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+                </button>
+              </div>
+              <canvas id="processCanvas" width="252" height="126" aria-label="SIMP 密度迭代帧"></canvas>
+              <label class="process-slider">
+                <span>迭代</span>
+                <input id="processSlider" type="range" min="0" max="1" step="1" value="0" />
+                <output id="processIter">0</output>
+              </label>
+              <div class="process-meta">
+                <span id="processCompliance">柔度 —</span>
+                <span id="processShape">—</span>
+              </div>
+              <div class="process-actions">
+                <button id="processPlay">▶ 播放</button>
+                <div class="process-legend">
+                  <span><i class="dot support"></i>四角固支</span>
+                  <span><i class="dot load"></i>中心载荷</span>
+                  <span><i class="dot domain"></i>设计域</span>
+                </div>
+              </div>
+            </div>
+
             <div class="stage-toolbar">
               <button id="rotateBtn">
                 <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 10-2.3 6.4M20 5v6h-6"/></svg>
@@ -153,6 +181,10 @@
               <button id="densityBtn">
                 <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
                 材料分布
+              </button>
+              <button id="processBtn">
+                <svg viewBox="0 0 24 24"><path d="M4 19V5m0 0h16M7 15l3-4 3 3 4-6"/></svg>
+                优化过程
               </button>
               <button id="volumeBtn" hidden disabled>
                 <svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/><path d="M8 9.5l8 4.5"/></svg>

@@ -50,6 +50,15 @@ const el = {
   volumeSteps: document.getElementById("volumeSteps"),
   volumeStepsValue: document.getElementById("volumeStepsValue"),
   volumeMeta: document.getElementById("volumeMeta"),
+  processBtn: document.getElementById("processBtn"),
+  processPanel: document.getElementById("processPanel"),
+  processCanvas: document.getElementById("processCanvas"),
+  processSlider: document.getElementById("processSlider"),
+  processIter: document.getElementById("processIter"),
+  processCompliance: document.getElementById("processCompliance"),
+  processShape: document.getElementById("processShape"),
+  processPlay: document.getElementById("processPlay"),
+  processClose: document.getElementById("processClose"),
   legendTitle: document.getElementById("legendTitle"),
   legend: document.getElementById("legend"),
   compareBtn: document.getElementById("compareBtn"),
@@ -139,6 +148,12 @@ let volumeLoading = false;
 let volumeThreshold = 0.3;
 let volumeOpacity = 0.55;
 let volumeSteps = 96;
+let densityHistory = null;
+let densityHistoryRun = null;
+let processFrame = 0;
+let processTimer = null;
+let processOpen = false;
+let boundaryOverlay = null;
 let showingOptimized = false;
 let showing3d = false;
 // 用户手动切换模型视图的序号；3D 任务完成时据此判断是否还能自动跳到 3D
@@ -350,6 +365,7 @@ function loadStl(url, tint) {
     new STLLoader().load(
       url,
       (geometry) => {
+        disposeBoundaryOverlay();
         disposeGhostMesh();
         if (currentMesh) {
           scene.remove(currentMesh);
@@ -366,13 +382,257 @@ function loadStl(url, tint) {
         currentMesh.visible = currentView !== "volume";
         scene.add(currentMesh);
         frameObject(currentMesh);
+        renderer.render(scene, camera);
         if (currentView === "stress") paintStressVertices(currentMesh);
+        if (processOpen && showingOptimized) attachBoundaryOverlay();
         resolve(true);
       },
       undefined,
       reject,
     );
   });
+}
+
+/* ---------------- SIMP 过程回放 + 设计域/边界/载荷 ---------------- */
+async function loadDensityHistory(runId, opt) {
+  if (densityHistoryRun === runId && densityHistory) return densityHistory;
+  densityHistory = null;
+  densityHistoryRun = runId;
+  try {
+    const metaRes = await fetch(cacheBust(`/runs/${runId}/optimize/density_hist.json`));
+    if (!metaRes.ok) throw new Error("没有过程帧");
+    const meta = await metaRes.json();
+    const binRes = await fetch(cacheBust(`/runs/${runId}/optimize/density_hist.bin`));
+    if (!binRes.ok) throw new Error("过程帧二进制缺失");
+    const data = new Uint8Array(await binRes.arrayBuffer());
+    const frames = Number(meta.shape?.[0]);
+    const ny = Number(meta.shape?.[1]);
+    const nx = Number(meta.shape?.[2]);
+    if (!frames || !nx || !ny || data.length !== frames * nx * ny) {
+      throw new Error("过程帧尺寸与元数据不一致");
+    }
+    densityHistory = { ...meta, data, frames, nx, ny };
+    el.processShape.textContent = `${nx}×${ny} · ${frames} 帧`;
+    return densityHistory;
+  } catch {
+    densityHistory = null;
+    return null;
+  }
+}
+
+async function refreshProcessAvailability() {
+  if (!currentRunId || !optimizedUrl) {
+    el.processBtn.disabled = true;
+    return;
+  }
+  const hist = await loadDensityHistory(currentRunId, lastReport?.optimize || {});
+  const available = Boolean(hist && hist.frames > 1);
+  el.processBtn.disabled = !available;
+  el.processBtn.title = available
+    ? "SIMP 迭代回放 + 设计域 / 边界 / 载荷"
+    : "这条历史记录没有过程帧；重新生成后可用";
+}
+
+function densityColor(t) {
+  const stops = [
+    [0.0, 8, 17, 32],
+    [0.22, 13, 74, 110],
+    [0.5, 37, 99, 235],
+    [0.74, 34, 211, 238],
+    [1.0, 167, 243, 208],
+  ];
+  const x = Math.min(1, Math.max(0, t)) * (stops.length - 1);
+  const i = Math.min(stops.length - 2, Math.floor(x));
+  const k = x - i;
+  const a = stops[i];
+  const b = stops[i + 1];
+  return [
+    Math.round(a[1] + (b[1] - a[1]) * k),
+    Math.round(a[2] + (b[2] - a[2]) * k),
+    Math.round(a[3] + (b[3] - a[3]) * k),
+  ];
+}
+
+function drawDensityFrame(index) {
+  if (!densityHistory) return;
+  const { nx, ny, data } = densityHistory;
+  const off = index * nx * ny;
+  const tmp = document.createElement("canvas");
+  tmp.width = nx;
+  tmp.height = ny;
+  const tctx = tmp.getContext("2d");
+  const image = tctx.createImageData(nx, ny);
+  for (let y = 0; y < ny; y += 1) {
+    for (let x = 0; x < nx; x += 1) {
+      const v = data[off + y * nx + x] / 255;
+      const [r, g, b] = densityColor(v);
+      const p = ((ny - 1 - y) * nx + x) * 4;
+      image.data[p] = r;
+      image.data[p + 1] = g;
+      image.data[p + 2] = b;
+      image.data[p + 3] = 255;
+    }
+  }
+  tctx.putImageData(image, 0, 0);
+  const ctx = el.processCanvas.getContext("2d");
+  ctx.clearRect(0, 0, el.processCanvas.width, el.processCanvas.height);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(tmp, 0, 0, el.processCanvas.width, el.processCanvas.height);
+}
+
+function setProcessFrame(index) {
+  if (!densityHistory) return;
+  const last = densityHistory.frames - 1;
+  processFrame = Math.max(0, Math.min(last, Number(index) || 0));
+  el.processSlider.value = String(processFrame);
+  const iter = densityHistory.iterations?.[processFrame] ?? processFrame;
+  el.processIter.textContent = String(iter);
+  const comp = iter > 0 ? densityHistory.compliance_history?.[iter - 1] : null;
+  el.processCompliance.textContent = `柔度 ${comp == null ? "—" : fmt(comp, 3)}`;
+  el.processShape.textContent = `${densityHistory.nx}×${densityHistory.ny} · ${densityHistory.frames} 帧`;
+  drawDensityFrame(processFrame);
+}
+
+function stopProcessPlayback() {
+  if (processTimer != null) {
+    window.clearInterval(processTimer);
+    processTimer = null;
+  }
+  if (el.processPlay) el.processPlay.textContent = "▶ 播放";
+}
+
+function toggleProcessPlayback() {
+  if (!densityHistory) return;
+  if (processTimer != null) {
+    stopProcessPlayback();
+    return;
+  }
+  if (processFrame >= densityHistory.frames - 1) setProcessFrame(0);
+  el.processPlay.textContent = "⏸ 暂停";
+  processTimer = window.setInterval(() => {
+    if (!densityHistory) {
+      stopProcessPlayback();
+      return;
+    }
+    if (processFrame >= densityHistory.frames - 1) {
+      stopProcessPlayback();
+      return;
+    }
+    setProcessFrame(processFrame + 1);
+  }, 150);
+}
+
+function disposeBoundaryOverlay() {
+  if (!boundaryOverlay) return;
+  if (boundaryOverlay.parent) boundaryOverlay.parent.remove(boundaryOverlay);
+  boundaryOverlay.traverse((obj) => {
+    if (obj.geometry) obj.geometry.dispose();
+    if (obj.material) {
+      if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+      else obj.material.dispose();
+    }
+  });
+  boundaryOverlay = null;
+}
+
+function attachBoundaryOverlay() {
+  disposeBoundaryOverlay();
+  if (!processOpen || !currentMesh || !showingOptimized) return;
+  const o = lastReport?.optimize || {};
+  const a = Number(o.domain_mm?.[0]) || 1000;
+  const b = Number(o.domain_mm?.[1]) || 500;
+  const t = Number(o.thickness_after_mm) || 20;
+  const group = new THREE.Group();
+  group.name = "boundary-overlay";
+  group.renderOrder = 12;
+
+  const edgeGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(a, b, t));
+  const edge = new THREE.LineSegments(
+    edgeGeo,
+    new THREE.LineBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.7, depthTest: false }),
+  );
+  edge.position.set(0, 0, t / 2);
+  edge.renderOrder = 12;
+  group.add(edge);
+
+  const supportMat = new THREE.MeshBasicMaterial({ color: 0x60a5fa, depthTest: false });
+  const supportGeo = new THREE.CylinderGeometry(5.5, 5.5, 14, 10);
+  for (const x of [-a / 2, a / 2]) {
+    for (const y of [-b / 2, b / 2]) {
+      const marker = new THREE.Mesh(supportGeo, supportMat);
+      marker.rotation.x = Math.PI / 2;
+      marker.position.set(x, y, 0);
+      marker.renderOrder = 13;
+      group.add(marker);
+    }
+  }
+
+  const arrowLen = Math.min(90, Math.max(45, t * 1.25));
+  for (let i = 0; i < 5; i += 1) {
+    const x = a * (-0.22 + i * 0.11);
+    const arrow = new THREE.ArrowHelper(
+      new THREE.Vector3(0, 0, -1),
+      new THREE.Vector3(x, 0, t + arrowLen),
+      arrowLen,
+      0xfb7185,
+      arrowLen * 0.26,
+      arrowLen * 0.16,
+    );
+    arrow.renderOrder = 13;
+    group.add(arrow);
+  }
+  currentMesh.add(group);
+  boundaryOverlay = group;
+}
+
+async function openProcess() {
+  if (processOpen) {
+    closeProcess();
+    return;
+  }
+  if (!currentRunId || !optimizedUrl) {
+    toast("当前结果没有 2.5D 优化面板，生成时勾选「拓扑优化」");
+    return;
+  }
+  try {
+    if (!showingOptimized) {
+      modelChoiceEpoch += 1;
+      showing3d = false;
+      showingOptimized = true;
+      switchView("model");
+      await loadStl(cacheBust(optimizedUrl), 0x86b7ff);
+      renderModelBar();
+      renderMetrics(lastReport);
+    }
+  } catch (err) {
+    toast(`优化面板加载失败：${err.message || "未知错误"}`);
+    return;
+  }
+  const meta = await loadDensityHistory(currentRunId, lastReport?.optimize || {});
+  if (!meta) {
+    toast("这条历史记录没有过程帧；重新生成一次后即可回放");
+    return;
+  }
+  processOpen = true;
+  el.processPanel.classList.remove("hidden");
+  el.processPanel.removeAttribute("hidden");
+  el.processBtn.classList.add("active");
+  el.processSlider.max = String(meta.frames - 1);
+  setProcessFrame(meta.frames - 1);
+  attachBoundaryOverlay();
+  renderer.render(scene, camera);
+}
+
+function closeProcess() {
+  processOpen = false;
+  if (el.processPanel) {
+    el.processPanel.classList.add("hidden");
+    el.processPanel.setAttribute("hidden", "");
+  }
+  el.processBtn.classList.remove("active");
+  stopProcessPlayback();
+  disposeBoundaryOverlay();
+  renderer.render(scene, camera);
 }
 
 function disposeGhostMesh() {
@@ -987,6 +1247,7 @@ function renderModelBar() {
     el.modelbar.classList.add("hidden");
     el.modelbar.innerHTML = "";
     el.volumeBtn.disabled = true;
+    el.processBtn.disabled = true;
     return;
   }
   el.modelbar.classList.remove("hidden");
@@ -1001,6 +1262,8 @@ function renderModelBar() {
     .join("");
   el.densityBtn.disabled = !optimizedUrl;
   el.densityBtn.title = optimizedUrl ? "2.5D SIMP 材料分布" : "当前结果没有优化密度场";
+  el.processBtn.disabled = !optimizedUrl;
+  el.processBtn.title = optimizedUrl ? "SIMP 迭代回放 + 设计域 / 边界 / 载荷" : "当前结果没有 2.5D 优化过程";
   el.volumeBtn.disabled = true;
   el.volumeBtn.title = "3D 整件优化已下线";
   el.modelbar.innerHTML = `
@@ -1062,6 +1325,7 @@ el.modelbar.addEventListener("click", async (e) => {
   modelChoiceEpoch += 1;
   showingOptimized = which === "after2d";
   showing3d = false;
+  if (!showingOptimized) closeProcess();
   switchView("model");
   try {
     if (showingOptimized && optimizedUrl) {
@@ -1461,6 +1725,7 @@ el.panel.addEventListener("change", (e) => {
 });
 
 function switchView(view) {
+  if (view !== "model" && processOpen) closeProcess();
   currentView = view;
   const isVolume = view === "volume";
   el.overlay.classList.toggle("hidden", view !== "density");
@@ -1532,6 +1797,9 @@ async function renderRun(data) {
   paramEditBusy = false;
   showingOptimized = false;
   showing3d = false;
+  closeProcess();
+  densityHistory = null;
+  densityHistoryRun = null;
   disposeVolumeMesh();
   disposeGhostMesh();
   const opt = lastReport.optimize || {};
@@ -1550,6 +1818,7 @@ async function renderRun(data) {
   optimized3dVolumeMetaUrl = hasVolume ? `/runs/${data.run_id}/optimize3d/density_3d.json` : null;
   renderHeading(data);
   renderModelBar();
+  refreshProcessAvailability();
   await loadStl(`/runs/${data.run_id}/model.stl`);
   renderMetrics(lastReport);
   renderPanel(data);
@@ -1572,6 +1841,9 @@ el.form.addEventListener("submit", async (e) => {
   optimized3dDensityUrl = null;
   optimized3dVolumeUrl = null;
   optimized3dVolumeMetaUrl = null;
+  closeProcess();
+  densityHistory = null;
+  densityHistoryRun = null;
   disposeVolumeMesh();
   disposeGhostMesh();
   showingOptimized = false;
@@ -1693,6 +1965,9 @@ async function loadExisting(runId) {
   paramDraft = null;
   paramEditError = "";
   paramEditBusy = false;
+  closeProcess();
+  densityHistory = null;
+  densityHistoryRun = null;
   const [report, params] = await Promise.all([
     fetch(`/api/runs/${encodeURIComponent(runId)}`).then((x) => {
       if (!x.ok) throw new Error(`HTTP ${x.status}`);
@@ -1757,6 +2032,7 @@ async function loadExisting(runId) {
   showingOptimized = qs.get("view") === "opt" && !!optimizedUrl;
   renderHeading({ params, report });
   renderModelBar();
+  refreshProcessAvailability();
   await loadStl(showingOptimized ? optimizedUrl : `/runs/${runId}/model.stl`, showingOptimized ? 0x86b7ff : undefined);
   renderMetrics(report);
   renderPanel({ report, params, params_human: report.params_human || "" });
@@ -1915,6 +2191,15 @@ el.densityBtn.addEventListener("click", () => {
   if (currentView === "density") switchView("model");
   else showTab("density", currentRunId);
 });
+el.processBtn.addEventListener("click", () => {
+  openProcess().catch((err) => toast(`优化过程加载失败：${err.message || "未知错误"}`));
+});
+el.processClose.addEventListener("click", closeProcess);
+el.processSlider.addEventListener("input", (e) => {
+  stopProcessPlayback();
+  setProcessFrame(Number(e.target.value));
+});
+el.processPlay.addEventListener("click", toggleProcessPlayback);
 el.volumeBtn.addEventListener("click", () => {
   if (currentView === "volume") switchView("model");
   else showVolume(currentRunId);
@@ -1940,6 +2225,7 @@ el.compareBtn.addEventListener("click", async () => {
   modelChoiceEpoch += 1;
   showing3d = false;
   showingOptimized = next2d;
+  if (!showingOptimized) closeProcess();
   switchView("model");
   await loadStl(
     cacheBust(showingOptimized ? optimizedUrl : `/runs/${currentRunId}/model.stl`),
@@ -2008,6 +2294,7 @@ resize();
 
 tick();
 el.densityBtn.disabled = true;
+el.processBtn.disabled = true;
 callHealth();
 callExamples();
 const initialRun = new URLSearchParams(window.location.search).get("run");
