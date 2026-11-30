@@ -995,20 +995,14 @@ function renderModelBar() {
   const after2dBtn = optimizedUrl
     ? `<button data-model="after2d" title="2.5D 拓扑优化面板（只展示优化后的桌面/座面零件）" class="${showingOptimized ? "active" : ""}">2.5D 面板</button>`
     : "";
-  const canRun3d = lastReport && (lastReport.status === "ok" || !lastReport.status);
-  const after3dBtn = canRun3d
-    ? `<button data-model="after3d" title="${optimized3dUrl ? "3D 整件概念优化（支撑高亮、面板半透明）" : "按需计算 3D 整件概念优化"}" class="${showing3d ? "active" : ""}" ${opt3dJobId ? "disabled" : ""}>${opt3dJobId ? "3D 计算中" : "3D 整件"}</button>`
-    : "";
-  const toggle = beforeBtn + after2dBtn + after3dBtn;
+  const toggle = beforeBtn + after2dBtn;
   const mats = Object.entries(MATERIALS)
     .map(([key, m]) => `<button data-material="${key}" class="${currentMaterial === key ? "active" : ""}">${m.label}</button>`)
     .join("");
-  el.densityBtn.disabled = !(optimizedUrl || optimized3dUrl);
-  el.densityBtn.title = optimized3dUrl ? "3D SIMP 密度投影" : optimizedUrl ? "2.5D SIMP 材料分布" : "当前结果没有优化密度场";
-  el.volumeBtn.disabled = !optimized3dVolumeUrl;
-  el.volumeBtn.title = optimized3dVolumeUrl
-    ? "打开 3D 密度体渲染（WebGL2 光线步进）"
-    : "重新计算 3D 后会生成 density_3d.bin 体数据";
+  el.densityBtn.disabled = !optimizedUrl;
+  el.densityBtn.title = optimizedUrl ? "2.5D SIMP 材料分布" : "当前结果没有优化密度场";
+  el.volumeBtn.disabled = true;
+  el.volumeBtn.title = "3D 整件优化已下线";
   el.modelbar.innerHTML = `
     ${toggle}
     <span class="divider"></span>
@@ -1063,20 +1057,14 @@ el.modelbar.addEventListener("click", async (e) => {
   const btn = e.target.closest("button[data-model]");
   if (!btn || !currentRunId) return;
   const which = btn.dataset.model;
-  if (which === "after3d" && !optimized3dUrl) {
-    await start3d();
-    return;
-  }
   const prevShowingOptimized = showingOptimized;
   const prevShowing3d = showing3d;
   modelChoiceEpoch += 1;
   showingOptimized = which === "after2d";
-  showing3d = which === "after3d";
+  showing3d = false;
   switchView("model");
   try {
-    if (showing3d && optimized3dUrl) {
-      await load3dComposite();
-    } else if (showingOptimized && optimizedUrl) {
+    if (showingOptimized && optimizedUrl) {
       await loadStl(cacheBust(optimizedUrl), 0x86b7ff);
     } else {
       await loadStl(cacheBust(`/runs/${currentRunId}/model.stl`));
@@ -1116,24 +1104,6 @@ function renderPanel(data) {
   const check = rep.check || {};
   const rows = specRows(params);
   const modify = rep.modify || {};
-  const o3 = rep.optimize3d || {};
-  const o3done = o3.status === "done" && o3.mass_after_g != null;
-  const o3running = Boolean(opt3dJobId);
-  const canRun3d = Boolean(currentRunId) && (rep.status === "ok" || !rep.status);
-  const o3button = o3running ? "3D 计算中…" : o3done ? "重新计算 3D" : "生成 3D 整件优化";
-  const o3meta = o3done
-    ? `网格 ${(o3.grid || []).join("×")} · ${fmt(o3.mass_before_g / 1000, 2)} → ${fmt(o3.mass_after_g / 1000, 2)} kg（${
-        o3.mass_change_pct > 0 ? "+" : ""
-      }${fmt(o3.mass_change_pct, 1)}%）${
-        o3.mesh_lower_volume_mm3 != null && o3.mesh_panel_volume_mm3 != null
-          ? ` · 支撑 ${fmt(o3.mesh_lower_volume_mm3 / 1e6, 2)} L / 保留面板 ${fmt(o3.mesh_panel_volume_mm3 / 1e6, 2)} L`
-          : ""
-      }`
-    : o3.status === "error"
-      ? `失败：${escapeHtml(o3.error || "未知错误")}`
-      : o3running
-        ? "后台计算中，先不用等生成接口"
-        : "默认不跑 3D；点按钮才计算，粗网格约 1–2 分钟";
   const checks = (check.checks || [])
     .map(
       (c) =>
@@ -1218,19 +1188,6 @@ function renderPanel(data) {
                      rep.modify.to_mm
                    } mm · 载荷保持 ${rep.modify.kept_load_kg} kg`
              }</div>
-           </div>`
-        : ""
-    }
-
-    ${
-      currentRunId && rep.status !== "clarify" && rep.status !== "reject"
-        ? `<div class="panel-section opt3d-section">
-             <div class="section-title"><span>整件 3D 优化</span><small>按需 · 不占用生成</small></div>
-             <p class="opt3d-copy">2.5D 只优化桌面/座面；3D 保留面板，优化下面的支撑结构。3D 视图默认把支撑件高亮、保留面板做成半透明外廓，便于直接看出优化位置。</p>
-             <button class="opt3d-btn" data-opt3d ${!canRun3d || o3running ? "disabled" : ""}>${o3button}<small>粗网格 · 约 1–2 分钟</small></button>
-             ${o3done && optimized3dVolumeUrl ? '<button class="opt3d-btn volume-open-btn" data-volume>打开 3D 密度体渲染<small>R8 3D texture · 光线步进</small></button>' : ""}
-             <div class="opt3d-status" id="opt3dStatus">${o3meta}</div>
-             ${o3done ? `<div class="opt3d-hint">${escapeHtml(o3.note || "3D 体素未平滑，质量按体素体积估算，不等同于可制造最终家具。")}</div>` : ""}
            </div>`
         : ""
     }
@@ -1529,11 +1486,11 @@ function showTab(view, runId) {
     return;
   }
   if (view === "volume") {
-    showVolume(runId);
+    toast("3D 整件优化已下线，当前只保留 2.5D 面板优化");
     return;
   }
   if (view === "density" && !optimizedUrl && !optimized3dUrl) {
-    toast("当前结果没有优化密度场，生成时勾选「拓扑优化」或先跑 3D 整件优化");
+    toast("当前结果没有优化密度场，生成时勾选「拓扑优化」");
     return;
   }
   switchView(view);
@@ -1796,20 +1753,16 @@ async function loadExisting(runId) {
   const qs = new URLSearchParams(window.location.search);
   const mat = qs.get("material");
   if (mat && MATERIALS[mat]) currentMaterial = mat;
-  showing3d = qs.get("view") === "opt3d" && !!optimized3dUrl;
-  showingOptimized = !showing3d && qs.get("view") === "opt" && !!optimizedUrl;
+  showing3d = false;
+  showingOptimized = qs.get("view") === "opt" && !!optimizedUrl;
   renderHeading({ params, report });
   renderModelBar();
-  if (showing3d) {
-    await load3dComposite();
-  } else {
-    await loadStl(showingOptimized ? optimizedUrl : `/runs/${runId}/model.stl`, showingOptimized ? 0x86b7ff : undefined);
-  }
+  await loadStl(showingOptimized ? optimizedUrl : `/runs/${runId}/model.stl`, showingOptimized ? 0x86b7ff : undefined);
   renderMetrics(report);
   renderPanel({ report, params, params_human: report.params_human || "" });
   el.panel.dataset.runId = runId;
   const tab = qs.get("tab");
-  showTab(tab === "stress" || tab === "density" || tab === "volume" ? tab : "model", runId);
+  showTab(tab === "stress" || tab === "density" ? tab : "model", runId);
   setNav("design");
   loadCode(runId);
 }
@@ -1847,9 +1800,9 @@ async function openLibrary() {
           <span class="lib-icon">${ICONS.ruler}</span>
           <span class="lib-main">
             <span class="lib-title">${escapeHtml(it.prompt || it.run_id)}</span>
-            <span class="lib-meta">${type} · ${it.load_kg ?? "—"} kg · ${it.mass_kg || "—"} kg${it.has_optimize ? ` · 减重 ${fmt(it.mass_reduction_pct, 0)}%` : ""}${it.has_optimize3d ? " · 3D 已算" : ""} · ${when}</span>
+            <span class="lib-meta">${type} · ${it.load_kg ?? "—"} kg · ${it.mass_kg || "—"} kg${it.has_optimize ? ` · 减重 ${fmt(it.mass_reduction_pct, 0)}%` : ""} · ${when}</span>
           </span>
-          <span class="lib-badge">${it.has_optimize3d ? "3D" : it.has_optimize ? "已优化" : "原模型"}</span>
+          <span class="lib-badge">${it.has_optimize ? "已优化" : "原模型"}</span>
         </button>`;
       })
       .join("");
@@ -1926,17 +1879,16 @@ el.mainnav.addEventListener("click", async (e) => {
     setNav("analysis");
     showTab("stress", currentRunId);
   } else if (nav === "optimize") {
-    if (!optimizedUrl && !optimized3dUrl) {
-      toast("当前结果没有优化件，生成时勾选「拓扑优化」或先跑 3D 整件优化");
+    if (!optimizedUrl) {
+      toast("当前结果没有 2.5D 优化面板，生成时勾选「拓扑优化」");
       return;
     }
     setNav("optimize");
     modelChoiceEpoch += 1;
-    showing3d = !!optimized3dUrl;
-    showingOptimized = !showing3d && !!optimizedUrl;
+    showing3d = false;
+    showingOptimized = true;
     switchView("model");
-    if (showing3d) await load3dComposite();
-    else await loadStl(cacheBust(optimizedUrl), 0x86b7ff);
+    await loadStl(cacheBust(optimizedUrl), 0x86b7ff);
     renderModelBar();
     renderMetrics(lastReport);
   } else if (nav === "docs") {
@@ -1980,24 +1932,19 @@ el.volumeSteps.addEventListener("input", (e) => {
   updateVolumeUniforms();
 });
 el.compareBtn.addEventListener("click", async () => {
-  if (!optimizedUrl && !optimized3dUrl) {
-    toast("当前结果没有优化件，生成时勾选「拓扑优化」或先跑 3D 整件优化");
+  if (!optimizedUrl) {
+    toast("当前结果没有 2.5D 优化面板，生成时勾选「拓扑优化」");
     return;
   }
-  const next3d = !showing3d && !showingOptimized && !!optimized3dUrl;
-  const next2d = !showing3d && !showingOptimized && !next3d && !!optimizedUrl;
+  const next2d = !showingOptimized;
   modelChoiceEpoch += 1;
-  showing3d = next3d;
+  showing3d = false;
   showingOptimized = next2d;
   switchView("model");
-  if (showing3d) {
-    await load3dComposite();
-  } else {
-    await loadStl(
-      cacheBust(showingOptimized ? optimizedUrl : `/runs/${currentRunId}/model.stl`),
-      showingOptimized ? 0x86b7ff : undefined,
-    );
-  }
+  await loadStl(
+    cacheBust(showingOptimized ? optimizedUrl : `/runs/${currentRunId}/model.stl`),
+    showingOptimized ? 0x86b7ff : undefined,
+  );
   renderModelBar();
   renderMetrics(lastReport);
 });

@@ -384,6 +384,8 @@ svg polygon { fill: currentColor; stroke: none; }
 .legend.optimized-mode .legend-bar,
 .legend.optimized-mode .legend-scale { display: none; }
 
+#volumeBtn[hidden], #volumePanel[hidden] { display: none !important; }
+
 .volume-panel {
   position: absolute; top: 62px; right: 18px; z-index: 4;
   width: 224px; padding: 10px 11px;
