@@ -1,9 +1,16 @@
 from pathlib import Path
 
+import numpy as np
 import pytest
 import trimesh
 
-from structgen.optimize.simp25d import _panel_placements, optimize
+from structgen.optimize.simp2d import simp
+from structgen.optimize.simp25d import (
+    _export_optimized_panel,
+    _panel_placements,
+    _save_density_history,
+    optimize,
+)
 from structgen.schema import ShelfSpec, TableSpec
 
 
@@ -33,8 +40,35 @@ def test_optimized_table_exports_complete_assembly_with_consistent_mass(tmp_path
     assert result["assembly_mass_g"] == pytest.approx(result["mass_total_after_g"])
     expected_reduction = (1 - result["mass_total_after_g"] / result["mass_total_before_g"]) * 100
     assert result["mass_reduction_pct"] == pytest.approx(expected_reduction)
+    assert result["mesh_method"] == "marching_squares"
+    assert result["mesh_boxes"] == 0
+    assert result["mesh_contours"] >= 1
+    assert result["mesh_triangles"] < 1000
+    assert result["density_history_frames"] >= 2
+    assert result["density_history_iters"][0] == 0
     assert result["mass_reduction_pct"] >= 20
     assert result["panel_mass_reduction_pct"] > result["mass_reduction_pct"]
+
+
+def test_contour_mesh_keeps_a_hole_and_exports_history(tmp_path: Path):
+    density = np.zeros((20, 40), dtype=np.float64)
+    yy, xx = np.mgrid[0:20, 0:40]
+    density[((xx - 20) ** 2 / 100 + (yy - 10) ** 2 / 25) < 1] = 1.0
+    density[((xx - 20) ** 2 / 16 + (yy - 10) ** 2 / 4) < 1] = 0.0
+    info = _export_optimized_panel(density, 400.0, 200.0, 20.0, tmp_path, 0.5)
+    assert info["mesh_method"] == "marching_squares"
+    assert info["mesh_contour_rings"] == 2
+    assert info["mesh_watertight"]
+    assert info["mesh_islands"] == 1
+    mesh = trimesh.load(info["optimized_stl"], force="mesh")
+    assert mesh.is_watertight
+    assert 0 < mesh.volume < 400.0 * 200.0 * 20.0
+
+    opt = simp(nelx=16, nely=8, maxiter=4, snapshot_every=2)
+    history = _save_density_history(opt, tmp_path, 160.0, 80.0, 20.0, 0.5)
+    assert len(opt["density_history"]) == 3
+    assert history["density_history_iters"] == [0, 2, 4]
+    assert Path(history["density_hist_bin"]).stat().st_size == 3 * 8 * 16
 
 
 def test_shelf_assembly_replaces_every_layer_and_keeps_side_panels():

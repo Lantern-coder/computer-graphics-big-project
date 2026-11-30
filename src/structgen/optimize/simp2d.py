@@ -63,8 +63,13 @@ def simp(
     supports: str = "corners",
     load_region: float = 0.3,
     move: float = 0.2,
+    snapshot_every: int = 5,
 ) -> dict:
-    """返回密度场、柔度历史、位移场。supports='corners' 表示四角固支。"""
+    """返回密度场、柔度历史、位移场。supports='corners' 表示四角固支。
+
+    snapshot_every 控制密度快照频率，用于前端回放优化过程；首帧固定为
+    均匀初始密度（第 0 次迭代），便于展示"从满料到的拓扑演化"。
+    """
     ne = nelx * nely
     ndof = 2 * (nelx + 1) * (nely + 1)
     KE = element_stiffness()
@@ -101,10 +106,13 @@ def simp(
     Hs = np.asarray(H.sum(axis=1)).ravel()
     x = np.full(ne, volfrac)
     history: list[float] = []
+    density_history: list[np.ndarray] = [x.reshape(nely, nelx).astype(np.float32).copy()]
+    density_history_iters: list[int] = [0]
     u = np.zeros(ndof)
     dc = np.zeros(ne)
 
-    for _ in range(maxiter):
+    snapshot_every = max(1, int(snapshot_every))
+    for it in range(maxiter):
         xp = x ** penal
         data = (xp[:, None, None] * KE[None, :, :]).ravel()
         K = sp.coo_matrix((data, (iK, jK)), shape=(ndof, ndof)).tocsc()
@@ -132,6 +140,10 @@ def simp(
                 l2 = lmid
         x = xnew
 
+        if (it + 1) % snapshot_every == 0 or it == maxiter - 1:
+            density_history.append(x.reshape(nely, nelx).astype(np.float32).copy())
+            density_history_iters.append(it + 1)
+
     u_final = np.zeros(ndof)
     xp = x ** penal
     data = (xp[:, None, None] * KE[None, :, :]).ravel()
@@ -145,6 +157,9 @@ def simp(
         "nely": nely,
         "volume_fraction_actual": float(x.mean()),
         "compliance_history": history,
+        "density_history": density_history,
+        "density_history_iters": density_history_iters,
+        "snapshot_every": snapshot_every,
         "max_disp": float(np.max(np.abs(u_final))),
         "disp_field": u_final,
     }

@@ -135,7 +135,10 @@ def _save_density_png(density: np.ndarray, path: Path, title: str) -> str:
 
 
 def _row_runs(density: np.ndarray, threshold: float) -> list[tuple[float, float, float, float]]:
-    """把阈值化后的密度场按"行内连续段"合并成矩形块，返回 (cx, cy, len_x, len_y)（单位：格）。"""
+    """把阈值化后的密度场按"行内连续段"合并成矩形块，返回 (cx, cy, len_x, len_y)（单位：格）。
+
+    保留此函数用于兼容旧报告/对照；新的面板网格走 `_contour_polygons()` 的等值线重建。
+    """
     ny, nx = density.shape
     runs: list[tuple[float, float, float, float]] = []
     for j in range(ny):
@@ -153,33 +156,94 @@ def _row_runs(density: np.ndarray, threshold: float) -> list[tuple[float, float,
     return runs
 
 
-def _export_optimized_panel(
-    density: np.ndarray, a: float, b: float, t_after: float, out: Path, threshold: float
-) -> dict[str, Any]:
-    """把 2.5D 优化结果挤出成网格，导出 STL / GLB，供预览器切换显示优化件。"""
-    import trimesh
+def _contour_polygons(
+    density: np.ndarray, a: float, b: float, threshold: float
+) -> list[Any]:
+    """用 marching squares 从密度场提取等值线，返回以 mm 为单位的 shapely 多边形。
+
+    密度值是单元中心采样。先在外圈补一圈 0，等值线在补边内闭合，材料贴到
+    设计域边界时不会被"削掉"半格；再把格坐标映射到 [-a/2, a/2] × [-b/2, b/2]。
+    """
+    import contourpy
+    from shapely.geometry import Polygon
+    from shapely.validation import make_valid
 
     ny, nx = density.shape
     dx, dy = a / nx, b / ny
-    runs = _row_runs(density, threshold)
-    boxes = []
-    for cx, cy, lx, ly in runs:
-        box = trimesh.creation.box(extents=(lx * dx, ly * dy, t_after))
-        box.apply_translation((cx * dx - a / 2.0, cy * dy - b / 2.0, t_after / 2.0))
-        boxes.append(box)
-    # 行段数量通常 100~600，先拼接；能并集且规模不大时再做布尔并集（更干净的水密网格）
-    mesh = trimesh.util.concatenate(boxes)
-    if len(boxes) <= 400:
-        try:
-            merged = trimesh.boolean.union(boxes, engine="manifold")
-            if merged is not None and len(merged.faces) > 0:
-                mesh = merged
-        except Exception:  # noqa: BLE001 - 布尔失败就退回拼接，不影响主流程
-            pass
+    z = np.pad(np.asarray(density, dtype=np.float64), 1, mode="constant", constant_values=0.0)
+    cg = contourpy.contour_generator(
+        z=z,
+        line_type=contourpy.LineType.Separate,
+        fill_type=contourpy.FillType.OuterCode,
+    )
+    upper = max(1.0, threshold + 1e-6)
+    points, codes = cg.filled(float(threshold), upper)
+
+    polygons: list[Any] = []
+    for path, code in zip(points, codes, strict=False):
+        if path is None or len(path) < 3:
+            continue
+        # contourpy 的 OuterCode 把"外环 + 若干孔"放进同一条路径，用 MOVETO 切分。
+        starts = np.flatnonzero(np.asarray(code) == 1)
+        if len(starts) == 0:
+            starts = np.array([0])
+        starts = np.sort(starts)
+        rings: list[np.ndarray] = []
+        for idx, start in enumerate(starts):
+            end = int(starts[idx + 1]) if idx + 1 < len(starts) else len(path)
+            ring = np.asarray(path[start:end], dtype=np.float64)
+            if len(ring) < 3:
+                continue
+            if not np.allclose(ring[0], ring[-1]):
+                ring = np.vstack([ring, ring[0]])
+            rings.append(ring)
+        if not rings:
+            continue
+
+        outer = np.column_stack(((rings[0][:, 0] - 0.5) * dx - a / 2.0, (rings[0][:, 1] - 0.5) * dy - b / 2.0))
+        holes = [
+            np.column_stack(((r[:, 0] - 0.5) * dx - a / 2.0, (r[:, 1] - 0.5) * dy - b / 2.0))
+            for r in rings[1:]
+        ]
+        poly = Polygon(outer, holes)
+        if not poly.is_valid:
+            poly = make_valid(poly)
+        if poly.is_empty:
+            continue
+        parts = [poly] if poly.geom_type == "Polygon" else [
+            g for g in poly.geoms if g.geom_type == "Polygon"
+        ]
+        for part in parts:
+            if part.is_empty or part.area <= 0.25 * dx * dy:
+                continue
+            # 轻微简化，去掉等值线在单元边界上的冗余共线点；tol 小于半格，保留拓扑。
+            simplified = part.simplify(0.3 * min(dx, dy), preserve_topology=True)
+            polygons.append(simplified if not simplified.is_empty else part)
+    return polygons
+
+
+def _export_optimized_panel(
+    density: np.ndarray, a: float, b: float, t_after: float, out: Path, threshold: float
+) -> dict[str, Any]:
+    """把 2.5D 优化结果用 marching squares 等值线挤出成网格。"""
+    import trimesh
+
+    polygons = _contour_polygons(density, a, b, threshold)
+    if not polygons:
+        raise ValueError("等值线重建没有得到任何闭合多边形，请检查密度阈值")
+
+    pieces = []
+    for poly in polygons:
+        piece = trimesh.creation.extrude_polygon(poly, height=t_after)
+        if len(piece.faces) > 0:
+            pieces.append(piece)
+    if not pieces:
+        raise ValueError("等值线多边形三角化失败")
+
+    mesh = trimesh.util.concatenate(pieces)
     mesh.merge_vertices()
 
-    filled_cells = sum(lx * ly for _, _, lx, ly in runs)
-    volume = float(filled_cells * dx * dy * t_after)
+    volume = float(abs(mesh.volume))
     stl_path = out / "optimized_panel.stl"
     glb_path = out / "optimized_panel.glb"
     mesh.export(stl_path)
@@ -194,8 +258,60 @@ def _export_optimized_panel(
         "mesh_triangles": int(len(mesh.faces)),
         "mesh_watertight": bool(mesh.is_watertight),
         "mesh_self_intersections": _self_intersections(mesh),
-        "mesh_filled_fraction": round(filled_cells / (nx * ny), 3),
-        "mesh_boxes": len(boxes),
+        "mesh_filled_fraction": round(volume / max(a * b * t_after, 1e-12), 3),
+        "mesh_boxes": 0,
+        "mesh_method": "marching_squares",
+        "mesh_contours": len(polygons),
+        "mesh_contour_rings": int(sum(1 + len(p.interiors) for p in polygons)),
+        "mesh_islands": int(mesh.body_count),
+    }
+
+
+def _save_density_history(
+    opt: dict[str, Any],
+    out: Path,
+    a: float,
+    b: float,
+    t_after: float,
+    threshold: float,
+) -> dict[str, Any]:
+    """导出 SIMP 迭代密度快照：uint8 二进制 + JSON 元数据 + npz 原始浮点数据。"""
+    import json
+
+    history = np.stack(opt["density_history"], axis=0).astype(np.float32)
+    frames = np.clip(np.rint(history * 255.0), 0, 255).astype(np.uint8)
+    bin_path = out / "density_hist.bin"
+    json_path = out / "density_hist.json"
+    npz_path = out / "density_hist.npz"
+    frames.tofile(bin_path)
+    np.savez_compressed(
+        npz_path,
+        density=history,
+        iterations=np.asarray(opt["density_history_iters"], dtype=np.int32),
+    )
+    meta = {
+        "file": bin_path.name,
+        "dtype": "uint8",
+        "shape": [int(frames.shape[0]), int(frames.shape[1]), int(frames.shape[2])],
+        "order": "C",
+        "scale": 255.0,
+        "iterations": [int(v) for v in opt["density_history_iters"]],
+        "compliance_history": [float(v) for v in opt["compliance_history"]],
+        "threshold": float(threshold),
+        "nelx": int(opt["nelx"]),
+        "nely": int(opt["nely"]),
+        "domain_mm": [float(a), float(b)],
+        "thickness_after_mm": round(float(t_after), 2),
+    }
+    json_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {
+        "density_hist_bin": str(bin_path),
+        "density_hist_json": str(json_path),
+        "density_hist_npz": str(npz_path),
+        "density_history_frames": int(frames.shape[0]),
+        "density_history_shape": [int(frames.shape[0]), int(frames.shape[1]), int(frames.shape[2])],
+        "density_history_iters": [int(v) for v in opt["density_history_iters"]],
+        "density_history_threshold": float(threshold),
     }
 
 
@@ -225,6 +341,7 @@ def optimize(
     target_ratio = float(cfg.get("deflection_target", 1.06))
     scale_max = float(cfg.get("thickness_scale_max", 1.35))
     mesh_thr = float(cfg.get("mesh_threshold", 0.5))
+    snapshot_every = int(cfg.get("snapshot_every", 5))
     export_mesh = bool(cfg.get("export_mesh", True))
 
     a, b, t, label = panel_of(spec)
@@ -233,7 +350,15 @@ def optimize(
     panel_mass = panel_volume * rho
 
     base = simp(nelx, nely, volfrac=1.0, penal=penal, rmin=rmin, maxiter=1)
-    opt = simp(nelx, nely, volfrac=volfrac, penal=penal, rmin=rmin, maxiter=iters)
+    opt = simp(
+        nelx,
+        nely,
+        volfrac=volfrac,
+        penal=penal,
+        rmin=rmin,
+        maxiter=iters,
+        snapshot_every=snapshot_every,
+    )
 
     disp0 = max(base["max_disp"], 1e-12)
     disp1 = opt["max_disp"]
@@ -257,6 +382,7 @@ def optimize(
     out = Path(out_dir) / "optimize"
     out.mkdir(parents=True, exist_ok=True)
     png = _save_density_png(opt["density"], out / "density.png", f"{label} SIMP 材料分布（体积分数 {volfrac:.2f}）")
+    history_info = _save_density_history(opt, out, a, b, thickness_after, mesh_thr)
 
     mesh_info: dict[str, Any] = {}
     assembly_info: dict[str, Any] = {}
@@ -303,6 +429,18 @@ def optimize(
         "deflection_change_pct": (residual_ratio - 1.0) * 100.0,
         "compliance_history": opt["compliance_history"],
         "density_png": png,
+        "supports": "four_corners",
+        "load_region": "center",
+        "load_direction": "down",
+        "boundary_conditions": {
+            "supports": "four_corners",
+            "load": "center",
+            "load_direction": "down",
+            "design_domain_mm": [a, b],
+            "thickness_mm": t,
+            "thickness_after_mm": round(thickness_after, 1),
+        },
+        **history_info,
         **mesh_info,
         **assembly_info,
         "passes_mass": mass_reduction_total >= 0.20,

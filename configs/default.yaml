@@ -21,6 +21,7 @@ optimize:
   deflection_target: 1.06   # 目标：挠度增幅不超过 6%，给验收线（10%）留余量
   thickness_scale_max: 1.35
   mesh_threshold: 0.5       # 密度阈值，> 该值视为保留材料
+  snapshot_every: 5         # 每 N 次迭代保存一帧密度快照，供前端过程回放
   export_mesh: true
 
 # 按需整件 3D SIMP：默认粗网格，只有用户点击“整件 3D 优化”才运行
