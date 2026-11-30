@@ -831,7 +831,7 @@ function updateSubtitle() {
     ? tags.join(" · ")
     : `${p.load_kg ? `设计载荷 ${p.load_kg} kg · ` : ""}可校验 · 可优化`;
   if (showing3d) text += " · 3D 整件概念优化";
-  else if (showingOptimized) text += lastReport?.optimize?.optimized_assembly_stl ? " · 2.5D 完整优化装配" : " · 2.5D 优化面板";
+  else if (showingOptimized) text += " · 2.5D 优化面板";
   el.modelSubtitle.textContent = text;
 }
 
@@ -860,12 +860,17 @@ function renderMetrics(report) {
   const b = report.build || {};
   const has3d = showing3d && o3.mass_after_g != null;
   const hasOpt = showingOptimized && Boolean(o.optimized_stl) && o.mass_total_before_g != null;
+  const panelOnly = hasOpt && !has3d && o.mass_panel_before_g != null && o.mass_panel_after_g != null;
   const massBefore = has3d
     ? o3.mass_before_g / 1000
     : hasOpt
-      ? o.mass_total_before_g / 1000
+      ? (panelOnly ? o.mass_panel_before_g : o.mass_total_before_g) / 1000
       : (b.mass_g || a.mass_g || 0) / 1000;
-  const massAfter = has3d ? o3.mass_after_g / 1000 : hasOpt ? o.mass_total_after_g / 1000 : null;
+  const massAfter = has3d
+    ? o3.mass_after_g / 1000
+    : hasOpt
+      ? (panelOnly ? o.mass_panel_after_g : o.mass_total_after_g) / 1000
+      : null;
   const totalS = report.timing_ms && report.timing_ms.total ? report.timing_ms.total / 1000 : null;
   const checks = (report.check && report.check.checks) || [];
   const allOk = checks.length > 0 && checks.every((c) => c.ok);
@@ -880,11 +885,11 @@ function renderMetrics(report) {
       : "";
   const change = has3d
     ? o3.mass_change_pct
-    : hasOpt && o.mass_total_before_g > 0
-      ? (o.mass_total_after_g / o.mass_total_before_g - 1) * 100
+    : hasOpt && massBefore > 0 && massAfter != null
+      ? (massAfter / massBefore - 1) * 100
       : null;
   el.metrics.innerHTML = `
-    <div class="metric"><span>质量</span><strong>${massHtml}</strong><small>kg</small></div>
+    <div class="metric"><span>${panelOnly ? "面板质量" : "质量"}</span><strong>${massHtml}</strong><small>kg</small></div>
     <div class="metric"><span>最大挠度</span><strong>${fmt(a.max_deflection_mm, 3)}</strong><small>mm</small>${deflectionExtra}</div>
     <div class="metric"><span>${has3d || hasOpt ? "质量变化" : "优化"}</span><strong class="${change == null ? "" : change <= 0 ? "good" : "warn"}">${
       change == null ? "—" : `${change > 0 ? "+" : ""}${fmt(change, 1)}`
@@ -900,7 +905,7 @@ function renderMetrics(report) {
   } else if (has3d) {
     el.processPill.textContent = "3D 材料分布已生成";
   } else if (hasOpt) {
-    el.processPill.textContent = o.optimized_assembly_stl ? "2.5D 完整装配已生成" : "2.5D 面板已生成";
+    el.processPill.textContent = "2.5D 面板已生成";
   } else {
     el.processPill.textContent = o.optimized_stl || o3.mass_after_g ? "已生成 · 原模型" : "已生成 · 未优化";
     el.processPill.classList.add("neutral");
@@ -921,7 +926,7 @@ function renderModelBar() {
   updateSubtitle();
   const beforeBtn = `<button data-model="before" class="${!showingOptimized && !showing3d ? "active" : ""}">原模型</button>`;
   const after2dBtn = optimizedUrl
-    ? `<button data-model="after2d" title="${lastReport?.optimize?.optimized_assembly_stl ? "优化面板与原支撑组成的完整装配件" : "旧记录：仅 2.5D 优化面板"}" class="${showingOptimized ? "active" : ""}">${lastReport?.optimize?.optimized_assembly_stl ? "2.5D 整件" : "2.5D 面板"}</button>`
+    ? `<button data-model="after2d" title="2.5D 拓扑优化面板（只展示优化后的桌面/座面零件）" class="${showingOptimized ? "active" : ""}">2.5D 面板</button>`
     : "";
   const canRun3d = lastReport && (lastReport.status === "ok" || !lastReport.status);
   const after3dBtn = canRun3d
@@ -961,7 +966,7 @@ function downloadStl() {
   const use3d = showing3d && optimized3dUrl;
   const optimized = !use3d && showingOptimized && optimizedUrl;
   const url = use3d ? optimized3dUrl : optimized ? optimizedUrl : `/runs/${currentRunId}/model.stl`;
-  const isAssembly = optimized && lastReport?.optimize?.optimized_assembly_stl;
+  const isAssembly = optimized && optimizedUrl.includes("optimized_assembly");
   const name = use3d ? "optimized_3d.stl" : isAssembly ? "optimized_assembly.stl" : optimized ? "optimized_panel.stl" : "model.stl";
   const a = document.createElement("a");
   a.href = url;
@@ -1499,10 +1504,10 @@ async function renderRun(data) {
   disposeVolumeMesh();
   const opt = lastReport.optimize || {};
   const opt3d = lastReport.optimize3d || {};
-  optimizedUrl = opt.optimized_assembly_stl
-    ? `/runs/${data.run_id}/optimize/optimized_assembly.stl`
-    : opt.optimized_stl
-      ? `/runs/${data.run_id}/optimize/optimized_panel.stl`
+  optimizedUrl = opt.optimized_panel_stl || opt.optimized_stl
+    ? `/runs/${data.run_id}/optimize/optimized_panel.stl`
+    : opt.optimized_assembly_stl
+      ? `/runs/${data.run_id}/optimize/optimized_assembly.stl`
       : null;
   optimized3dUrl = opt3d.status === "done" && opt3d.optimized_stl ? `/runs/${data.run_id}/optimize3d/optimized_3d.stl` : null;
   optimized3dDensityUrl = optimized3dUrl ? `/runs/${data.run_id}/optimize3d/density_3d.png` : null;
@@ -1692,10 +1697,10 @@ async function loadExisting(runId) {
   }
   const opt = report.optimize || {};
   const opt3d = report.optimize3d || {};
-  optimizedUrl = opt.optimized_assembly_stl
-    ? `/runs/${runId}/optimize/optimized_assembly.stl`
-    : opt.optimized_stl
-      ? `/runs/${runId}/optimize/optimized_panel.stl`
+  optimizedUrl = opt.optimized_panel_stl || opt.optimized_stl
+    ? `/runs/${runId}/optimize/optimized_panel.stl`
+    : opt.optimized_assembly_stl
+      ? `/runs/${runId}/optimize/optimized_assembly.stl`
       : null;
   optimized3dUrl = opt3d.status === "done" && opt3d.optimized_stl ? `/runs/${runId}/optimize3d/optimized_3d.stl` : null;
   optimized3dDensityUrl = optimized3dUrl ? `/runs/${runId}/optimize3d/density_3d.png` : null;
