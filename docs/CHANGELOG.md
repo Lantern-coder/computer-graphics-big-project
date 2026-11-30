@@ -2,6 +2,21 @@
 
 按里程碑标签归档，每次合并到 `main` 追加一条。
 
+## v0.2.6 — 等值线重建与 SIMP 过程回放（2026-11-30）
+
+### 新增
+
+- **marching squares 等值线重建**：用 `contourpy` 在零填充密度场上提取填充等值线，外环/孔洞经 `shapely` 保拓扑简化和 `mapbox-earcut` 三角化后挤出，替换 `_row_runs()` 的逐行盒子；面板网格由 1932/1996 三角面降到 432/496，边界不再有 5.25/10.5 mm 台阶
+- **SIMP 迭代密度快照**：`simp()` 支持 `snapshot_every`，导出 `optimize/density_hist.bin`（uint8 帧）、`.json`（形状/迭代号/柔度/阈值）、`.npz`（float32 原始数据）；代表算例 7 帧（0/5/10/15/20/25/30）
+- **前端优化过程面板**：工具条「优化过程」打开密度热力图、迭代滑块、播放/暂停、柔度读数；3D 面板上叠加青色设计域线框、四角蓝色固支标记、中心红色载荷箭头
+- 报告新增 `density_hist_*`、`density_history_frames/iters`、`boundary_conditions`、`mesh_method/mesh_contours/mesh_contour_rings/mesh_islands` 字段
+
+### 验证
+
+- `pytest` **82 条**全绿（新增等值线带孔网格与密度历史导出测试）；`ruff`、`npm run build` 通过
+- 桌面板：432 三角面、水密/单壳体；完整装配 13.01→8.86 kg（−31.9%），面板本身 −37.0%，挠度 +6.0%
+- 浏览器实测：过程面板 7 帧、滑块/播放可用，设计域/固支/载荷叠加可见
+
 ## v0.2.5 — 2.5D 面板视图与 3D 优化下线（2026-11-30）
 
 ### 改动

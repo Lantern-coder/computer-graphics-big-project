@@ -7,7 +7,7 @@
 | `docs/assets/optimized_panel.stl` | 1200 × 600 × 37.8 mm（1:1） | 送打印服务，或自行切块 |
 | `docs/assets/optimized_panel_1to5.stl` | 240 × 120 × 7.56 mm（1:5） | 桌面 FDM 直接打，展示用 |
 
-两个文件都经过 trimesh 复核：水密、单壳体、1932 个三角面。
+两个文件都经过 trimesh 复核：水密、单壳体、432 个三角面（marching squares 等值线重建）。
 
 ## 切片参数（1:5 样件）
 
