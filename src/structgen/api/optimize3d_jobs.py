@@ -105,11 +105,12 @@ def start(
     voxel_mm: float | None = None,
     volume_fraction: float | None = None,
     iterations: int | None = None,
+    force: bool = False,
 ) -> Job | None:
     """启动任务；已有同 run 的运行中任务时返回 None（由调用方返回现有任务）。"""
     run_id = run_dir.name
     existing = (report.get("optimize3d") or {})
-    if existing.get("status") == "done" and existing.get("optimized_stl"):
+    if not force and existing.get("status") == "done" and existing.get("optimized_stl"):
         job = Job(job_id=f"{run_id}-done", run_id=run_id, status="done", result=existing)
         job.finished_at = job.started_at
         return job

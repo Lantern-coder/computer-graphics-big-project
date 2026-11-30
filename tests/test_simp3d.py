@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
 
 from structgen.api import optimize3d_jobs
-from structgen.optimize.simp3d import hex8_stiffness, optimize3d
+from structgen.optimize.simp3d import _save_density_volume, hex8_stiffness, optimize3d
 from structgen.schema import ChairSpec, TableSpec
 
 
@@ -46,6 +47,24 @@ def test_optimize3d_small_table_exports_mesh(tmp_path: Path) -> None:
     assert result["mesh_volume_mm3"] > 0
     assert result["mass_after_g"] > 0
     assert Path(result["density_png"]).exists()
+    volume = result["density_volume"]
+    assert Path(volume["bin"]).exists()
+    assert Path(volume["meta"]).exists()
+    assert Path(volume["npy"]).exists()
+    assert volume["byte_length"] == int(np.prod(result["grid"]))
+
+
+def test_density_volume_is_x_fastest_r8(tmp_path: Path) -> None:
+    density = np.zeros((2, 3, 4), dtype=np.float32)
+    density[1, 0, 0] = 1.0
+    volume = _save_density_volume(density, (20.0, 30.0, 40.0), 0.3, tmp_path)
+    raw = np.fromfile(volume["bin"], dtype=np.uint8)
+    assert raw.size == 2 * 3 * 4
+    assert raw[1] == 255  # x=1, y=0, z=0 → index 1
+    meta = json.loads(Path(volume["meta"]).read_text(encoding="utf-8"))
+    assert meta["shape"] == [2, 3, 4]
+    assert meta["voxel_mm"] == [10.0, 10.0, 10.0]
+    assert meta["threshold"] == 0.3
 
 
 def test_optimize3d_chair_fills_leg_columns(tmp_path: Path) -> None:
@@ -88,6 +107,26 @@ def test_start_reuses_existing_done_result(tmp_path: Path) -> None:
     assert job.status == "done"
     assert job.to_dict()["result"]["mass_change_pct"] == 9.55
     assert job.job_id.endswith("-done")
+
+
+def test_start_force_ignores_existing_done_result(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run-force-3d"
+    run_dir.mkdir()
+    (run_dir / "params.json").write_text("{}", encoding="utf-8")
+    (run_dir / "report.json").write_text(
+        json.dumps(
+            {
+                "status": "ok",
+                "optimize3d": {"status": "done", "optimized_stl": "optimize3d/optimized_3d.stl"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    report = {"optimize3d": {"status": "done", "optimized_stl": "optimize3d/optimized_3d.stl"}}
+    job = optimize3d_jobs.start(run_dir, report, force=True)
+    assert job is not None
+    assert job.status in {"queued", "running", "error"}
+    assert not job.job_id.endswith("-done")
 
 
 def test_job_progress_hides_internal_request_keys() -> None:

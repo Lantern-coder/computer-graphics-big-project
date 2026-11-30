@@ -41,6 +41,17 @@ const el = {
   rotateBtn: document.getElementById("rotateBtn"),
   stressBtn: document.getElementById("stressBtn"),
   densityBtn: document.getElementById("densityBtn"),
+  volumeBtn: document.getElementById("volumeBtn"),
+  volumePanel: document.getElementById("volumePanel"),
+  volumeThreshold: document.getElementById("volumeThreshold"),
+  volumeThresholdValue: document.getElementById("volumeThresholdValue"),
+  volumeOpacity: document.getElementById("volumeOpacity"),
+  volumeOpacityValue: document.getElementById("volumeOpacityValue"),
+  volumeSteps: document.getElementById("volumeSteps"),
+  volumeStepsValue: document.getElementById("volumeStepsValue"),
+  volumeMeta: document.getElementById("volumeMeta"),
+  legendTitle: document.getElementById("legendTitle"),
+  legend: document.getElementById("legend"),
   compareBtn: document.getElementById("compareBtn"),
   isoBtn: document.getElementById("isoBtn"),
   viewPresets: document.getElementById("viewPresets"),
@@ -114,6 +125,17 @@ let currentRunId = null;
 let optimizedUrl = null;
 let optimized3dUrl = null;
 let optimized3dDensityUrl = null;
+let optimized3dVolumeUrl = null;
+let optimized3dVolumeMetaUrl = null;
+let volumeMesh = null;
+let volumeCage = null;
+let volumeTexture = null;
+let volumeMeta = null;
+let volumeUniforms = null;
+let volumeLoading = false;
+let volumeThreshold = 0.3;
+let volumeOpacity = 0.55;
+let volumeSteps = 96;
 let showingOptimized = false;
 let showing3d = false;
 // 用户手动切换模型视图的序号；3D 任务完成时据此判断是否还能自动跳到 3D
@@ -329,6 +351,7 @@ function loadStl(url, tint) {
         currentMesh.rotation.x = -Math.PI / 2;
         currentMesh.castShadow = true;
         currentMesh.receiveShadow = true;
+        currentMesh.visible = currentView !== "volume";
         scene.add(currentMesh);
         frameObject(currentMesh);
         if (currentView === "stress") paintStressVertices(currentMesh);
@@ -338,6 +361,311 @@ function loadStl(url, tint) {
       reject,
     );
   });
+}
+
+/* ---------------- 3D 密度体渲染（WebGL2 Data3DTexture + ray marching） ---------------- */
+const VOLUME_VERTEX_SHADER = `
+  precision highp float;
+  uniform vec3 uSize;
+  uniform mat4 uInvModel;
+  varying vec3 vLocal;
+  varying vec3 vCamLocal;
+
+  void main() {
+    vec3 local = position;
+    vLocal = vec3(
+      local.x / max(uSize.x, 0.001) + 0.5,
+      local.y / max(uSize.y, 0.001) + 0.5,
+      local.z / max(uSize.z, 0.001)
+    );
+    vec3 cam = (uInvModel * vec4(cameraPosition, 1.0)).xyz;
+    vCamLocal = vec3(
+      cam.x / max(uSize.x, 0.001) + 0.5,
+      cam.y / max(uSize.y, 0.001) + 0.5,
+      cam.z / max(uSize.z, 0.001)
+    );
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const VOLUME_FRAGMENT_SHADER = `
+  precision highp float;
+  precision highp sampler3D;
+  varying vec3 vLocal;
+  varying vec3 vCamLocal;
+  uniform sampler3D uVolume;
+  uniform float uThreshold;
+  uniform float uOpacity;
+  uniform float uSteps;
+
+  vec3 turbo(float t) {
+    float x = clamp(t, 0.0, 1.0) * 6.0;
+    vec3 c0 = vec3(0.04, 0.02, 0.14);
+    vec3 c1 = vec3(0.08, 0.19, 0.58);
+    vec3 c2 = vec3(0.02, 0.52, 0.82);
+    vec3 c3 = vec3(0.08, 0.80, 0.70);
+    vec3 c4 = vec3(0.64, 0.94, 0.25);
+    vec3 c5 = vec3(0.99, 0.72, 0.09);
+    vec3 c6 = vec3(0.92, 0.14, 0.07);
+    if (x < 1.0) return mix(c0, c1, x);
+    if (x < 2.0) return mix(c1, c2, x - 1.0);
+    if (x < 3.0) return mix(c2, c3, x - 2.0);
+    if (x < 4.0) return mix(c3, c4, x - 3.0);
+    if (x < 5.0) return mix(c4, c5, x - 4.0);
+    return mix(c5, c6, x - 5.0);
+  }
+
+  float safeDir(float v) {
+    if (abs(v) < 1e-6) return v < 0.0 ? -1e-6 : 1e-6;
+    return v;
+  }
+
+  bool intersectBox(vec3 ro, vec3 rd, out float t0, out float t1) {
+    vec3 inv = 1.0 / vec3(safeDir(rd.x), safeDir(rd.y), safeDir(rd.z));
+    vec3 tmin = (vec3(0.0) - ro) * inv;
+    vec3 tmax = (vec3(1.0) - ro) * inv;
+    vec3 lo = min(tmin, tmax);
+    vec3 hi = max(tmin, tmax);
+    t0 = max(max(lo.x, lo.y), lo.z);
+    t1 = min(min(hi.x, hi.y), hi.z);
+    return t1 > max(t0, 0.0);
+  }
+
+  void main() {
+    vec3 ro = vCamLocal;
+    vec3 rd = normalize(vLocal - vCamLocal);
+    float t0;
+    float t1;
+    if (!intersectBox(ro, rd, t0, t1)) discard;
+    t0 = max(t0, 0.0);
+    float span = max(t1 - t0, 0.0001);
+    float dt = span / max(uSteps, 1.0);
+    vec3 accum = vec3(0.0);
+    float alpha = 0.0;
+
+    for (int i = 0; i < 160; i++) {
+      if (float(i) >= uSteps || alpha > 0.94) break;
+      float t = t0 + (float(i) + 0.5) * dt;
+      vec3 p = ro + rd * t;
+      float d = texture(uVolume, p).r;
+      float level = clamp((d - uThreshold) / max(1.0 - uThreshold, 0.001), 0.0, 1.0);
+      float a = smoothstep(uThreshold, min(uThreshold + 0.10, 0.98), d);
+      a *= uOpacity * (0.28 + 0.72 * level);
+      if (a > 0.001) {
+        vec3 c = turbo(level);
+        c = mix(c, vec3(1.0, 0.98, 0.90), 0.22 * smoothstep(0.78, 1.0, level));
+        accum += (1.0 - alpha) * c * a;
+        alpha += (1.0 - alpha) * a;
+      }
+    }
+
+    if (alpha <= 0.002) discard;
+    gl_FragColor = vec4(accum / max(alpha, 1e-4), alpha);
+  }
+`;
+
+function disposeVolumeMesh() {
+  if (volumeMesh) {
+    scene.remove(volumeMesh);
+    volumeMesh.traverse((obj) => {
+      if (obj.geometry) obj.geometry.dispose();
+      if (obj.material) obj.material.dispose();
+    });
+  }
+  if (volumeTexture) volumeTexture.dispose();
+  volumeMesh = null;
+  volumeCage = null;
+  volumeTexture = null;
+  volumeMeta = null;
+  volumeUniforms = null;
+}
+
+function buildVolumeMesh(texture, meta) {
+  disposeVolumeMesh();
+  const [a, b, c] = (meta.domain_mm || [1000, 500, 1000]).map(Number);
+  const geometry = new THREE.BoxGeometry(a, b, c, 1, 1, 1);
+  // 与 STL 一致：模型坐标 z 从 0 到高度，再整体旋转到 three 的 Y 轴向上。
+  geometry.translate(0, 0, c / 2.0);
+  volumeUniforms = {
+    uVolume: { value: texture },
+    uSize: { value: new THREE.Vector3(a, b, c) },
+    uInvModel: { value: new THREE.Matrix4() },
+    uThreshold: { value: volumeThreshold },
+    uOpacity: { value: volumeOpacity },
+    uSteps: { value: volumeSteps },
+  };
+  const material = new THREE.ShaderMaterial({
+    uniforms: volumeUniforms,
+    vertexShader: VOLUME_VERTEX_SHADER,
+    fragmentShader: VOLUME_FRAGMENT_SHADER,
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    side: THREE.BackSide,
+    blending: THREE.NormalBlending,
+    toneMapped: false,
+  });
+  volumeMesh = new THREE.Mesh(geometry, material);
+  volumeMesh.rotation.x = -Math.PI / 2;
+  volumeMesh.renderOrder = 2;
+  volumeMesh.visible = currentView === "volume";
+  volumeMesh.userData.runId = currentRunId;
+  scene.add(volumeMesh);
+  volumeMesh.updateMatrixWorld(true);
+  volumeUniforms.uInvModel.value.copy(volumeMesh.matrixWorld).invert();
+
+  const cage = new THREE.LineSegments(
+    new THREE.EdgesGeometry(geometry),
+    new THREE.LineBasicMaterial({ color: 0x5eead4, transparent: true, opacity: 0.16, depthWrite: false }),
+  );
+  cage.renderOrder = 3;
+  volumeMesh.add(cage);
+  volumeCage = cage;
+
+  // 顶面板的淡色“切片”只作空间参照，不参与密度体本身。
+  const panels = {
+    table: lastParams?.top_thickness_mm,
+    chair: lastParams?.seat_thickness_mm,
+    bridge: lastParams?.deck_thickness_mm,
+  };
+  const capT = Number(panels[lastParams?.type] || 0);
+  if (capT > 0 && capT < c * 0.5) {
+    const cap = new THREE.Mesh(
+      new THREE.BoxGeometry(a, b, capT, 1, 1, 1),
+      new THREE.MeshStandardMaterial({
+        color: 0x9fc6ff,
+        metalness: 0.08,
+        roughness: 0.55,
+        transparent: true,
+        opacity: 0.16,
+        depthWrite: false,
+      }),
+    );
+    cap.position.set(0, 0, c + capT / 2);
+    cap.renderOrder = 1;
+    volumeMesh.add(cap);
+  }
+
+  volumeTexture = texture;
+  volumeMeta = meta;
+}
+
+function volumeMetaText(meta) {
+  const shape = (meta.shape || []).join("×");
+  const voxel = (meta.voxel_mm || []).map((v) => fmt(Number(v), 0)).join("×");
+  const threshold = fmt(Number(meta.threshold ?? 0), 2);
+  return `网格 ${shape} · 体素 ${voxel} mm · 阈值 ${threshold}`;
+}
+
+async function loadVolumeData(runId) {
+  if (!optimized3dVolumeUrl || !optimized3dVolumeMetaUrl) {
+    throw new Error("这条 3D 结果没有导出密度体，请重新计算 3D");
+  }
+  if (volumeMesh && volumeMesh.userData.runId === runId) return;
+  if (!renderer.capabilities.isWebGL2) {
+    throw new Error("当前浏览器不支持 WebGL2 sampler3D");
+  }
+  const [metaRes, binRes] = await Promise.all([
+    fetch(cacheBust(optimized3dVolumeMetaUrl)),
+    fetch(cacheBust(optimized3dVolumeUrl)),
+  ]);
+  if (!metaRes.ok) throw new Error(`密度体元数据 HTTP ${metaRes.status}`);
+  if (!binRes.ok) throw new Error(`密度体数据 HTTP ${binRes.status}`);
+  const meta = await metaRes.json();
+  const bytes = new Uint8Array(await binRes.arrayBuffer());
+  const shape = (meta.shape || []).map(Number);
+  if (shape.length !== 3 || shape.some((v) => !Number.isInteger(v) || v <= 0)) {
+    throw new Error("密度体 shape 非法");
+  }
+  const count = shape[0] * shape[1] * shape[2];
+  if (bytes.length !== count) {
+    throw new Error(`密度体字节数 ${bytes.length} 与 shape ${shape.join("×")} 不匹配`);
+  }
+  const texture = new THREE.Data3DTexture(bytes, shape[0], shape[1], shape[2]);
+  texture.format = THREE.RedFormat;
+  texture.type = THREE.UnsignedByteType;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.wrapR = THREE.ClampToEdgeWrapping;
+  texture.generateMipmaps = false;
+  texture.unpackAlignment = 1;
+  texture.needsUpdate = true;
+
+  volumeThreshold = Math.max(0, Math.min(0.9, Number(meta.threshold ?? 0.3)));
+  buildVolumeMesh(texture, meta);
+  if (el.volumeThreshold) el.volumeThreshold.value = String(volumeThreshold);
+  if (el.volumeThresholdValue) el.volumeThresholdValue.textContent = fmt(volumeThreshold, 2);
+  if (el.volumeMeta) el.volumeMeta.textContent = volumeMetaText(meta);
+  updateVolumeUniforms();
+}
+
+function updateVolumeUniforms() {
+  if (!volumeUniforms) return;
+  volumeUniforms.uThreshold.value = volumeThreshold;
+  volumeUniforms.uOpacity.value = volumeOpacity;
+  volumeUniforms.uSteps.value = volumeSteps;
+  if (el.volumeThresholdValue) el.volumeThresholdValue.textContent = fmt(volumeThreshold, 2);
+  if (el.volumeOpacityValue) el.volumeOpacityValue.textContent = fmt(volumeOpacity, 2);
+  if (el.volumeStepsValue) el.volumeStepsValue.textContent = String(Math.round(volumeSteps));
+}
+
+function updateVolumeLegend() {
+  el.legend.classList.add("volume-mode");
+  el.legend.classList.remove("optimized-mode");
+  if (el.legendTitle) el.legendTitle.textContent = "材料密度";
+  if (el.legendNote) el.legendNote.textContent = "体渲染 · 归一化密度";
+  if (el.legendMax) el.legendMax.textContent = "1.00";
+  const first = el.legend.querySelector(".legend-scale span");
+  if (first) first.textContent = "0";
+}
+
+function updateOptimizedLegend() {
+  el.legend.classList.remove("volume-mode");
+  el.legend.classList.add("optimized-mode");
+  if (el.legendTitle) el.legendTitle.textContent = showing3d ? "3D 概念件" : "2.5D 优化件";
+  if (el.legendNote) el.legendNote.textContent = showing3d ? "粗网格支撑 · 非受力云图" : "面板拓扑 · 非受力云图";
+  if (el.legendMax) el.legendMax.textContent = "—";
+  const first = el.legend.querySelector(".legend-scale span");
+  if (first) first.textContent = "0";
+}
+
+async function showVolume(runId = currentRunId) {
+  if (!runId) {
+    toast("先生成一条结构，再打开 3D 密度体渲染");
+    return;
+  }
+  if (!optimized3dVolumeUrl || !optimized3dVolumeMetaUrl) {
+    toast("这条 3D 结果没有导出密度体；重新计算 3D 后会生成 density_3d.bin");
+    return;
+  }
+  if (volumeLoading) return;
+  volumeLoading = true;
+  try {
+    if (!volumeMesh || volumeMesh.userData.runId !== runId) {
+      await loadVolumeData(runId);
+    }
+    if (currentRunId !== runId) return;
+    if (!showing3d) {
+      showing3d = true;
+      showingOptimized = false;
+      if (optimized3dUrl) {
+        await loadStl(cacheBust(optimized3dUrl), 0x5eead4);
+      }
+    }
+    switchView("volume");
+    renderModelBar();
+    renderMetrics(lastReport);
+    frameObject(volumeMesh);
+    setNav("optimize");
+    const shape = (volumeMeta && volumeMeta.shape ? volumeMeta.shape : []).join("×");
+    step(`3D 密度体渲染：${shape} 体素 · R8 3D texture · 光线步进`);
+  } catch (err) {
+    toast(`体渲染加载失败：${err.message || "未知错误"}`);
+  } finally {
+    volumeLoading = false;
+  }
 }
 
 /* ---------------- 对话 ---------------- */
@@ -519,6 +847,8 @@ function renderHeading(data) {
 
 function updateLegend(report) {
   const max = report && report.analysis && report.analysis.max_stress_mpa;
+  el.legend.classList.remove("volume-mode", "optimized-mode");
+  if (el.legendTitle) el.legendTitle.textContent = "受力示意";
   el.legendMax.textContent = typeof max === "number" ? `${fmt(max, 2)} MPa` : "— MPa";
   el.legendNote.textContent = typeof max === "number" ? "梁-板模型 · 相对分布" : "示意";
 }
@@ -556,7 +886,7 @@ function renderMetrics(report) {
   el.metrics.innerHTML = `
     <div class="metric"><span>质量</span><strong>${massHtml}</strong><small>kg</small></div>
     <div class="metric"><span>最大挠度</span><strong>${fmt(a.max_deflection_mm, 3)}</strong><small>mm</small>${deflectionExtra}</div>
-    <div class="metric"><span>${has3d ? "质量变化" : hasOpt ? "减重" : "优化"}</span><strong class="${change == null ? "" : change <= 0 ? "good" : "warn"}">${
+    <div class="metric"><span>${has3d || hasOpt ? "质量变化" : "优化"}</span><strong class="${change == null ? "" : change <= 0 ? "good" : "warn"}">${
       change == null ? "—" : `${change > 0 ? "+" : ""}${fmt(change, 1)}`
     }</strong><small>%</small></div>
     <div class="metric"><span>安全系数</span><strong class="${a.passes ? "good" : "warn"}">${fmt(a.safety_factor, 1)}</strong><small>/ ${fmt(a.target_safety, 1)}</small></div>
@@ -576,12 +906,15 @@ function renderMetrics(report) {
     el.processPill.classList.add("neutral");
   }
   updateLegend(report);
+  if (currentView === "volume") updateVolumeLegend();
+  else if (currentView === "model" && (showing3d || showingOptimized)) updateOptimizedLegend();
 }
 
 function renderModelBar() {
   if (!currentRunId) {
     el.modelbar.classList.add("hidden");
     el.modelbar.innerHTML = "";
+    el.volumeBtn.disabled = true;
     return;
   }
   el.modelbar.classList.remove("hidden");
@@ -600,6 +933,10 @@ function renderModelBar() {
     .join("");
   el.densityBtn.disabled = !(optimizedUrl || optimized3dUrl);
   el.densityBtn.title = optimized3dUrl ? "3D SIMP 密度投影" : optimizedUrl ? "2.5D SIMP 材料分布" : "当前结果没有优化密度场";
+  el.volumeBtn.disabled = !optimized3dVolumeUrl;
+  el.volumeBtn.title = optimized3dVolumeUrl
+    ? "打开 3D 密度体渲染（WebGL2 光线步进）"
+    : "重新计算 3D 后会生成 density_3d.bin 体数据";
   el.modelbar.innerHTML = `
     ${toggle}
     <span class="divider"></span>
@@ -815,6 +1152,7 @@ function renderPanel(data) {
              <div class="section-title"><span>整件 3D 优化</span><small>按需 · 不占用生成</small></div>
              <p class="opt3d-copy">2.5D 只优化桌面/座面；3D 保留面板，优化下面的支撑结构。体素结果仅作概念材料分布。</p>
              <button class="opt3d-btn" data-opt3d ${!canRun3d || o3running ? "disabled" : ""}>${o3button}<small>粗网格 · 约 1–2 分钟</small></button>
+             ${o3done && optimized3dVolumeUrl ? '<button class="opt3d-btn volume-open-btn" data-volume>打开 3D 密度体渲染<small>R8 3D texture · 光线步进</small></button>' : ""}
              <div class="opt3d-status" id="opt3dStatus">${o3meta}</div>
              ${o3done ? `<div class="opt3d-hint">${escapeHtml(o3.note || "3D 体素未平滑，质量按体素体积估算，不等同于可制造最终家具。")}</div>` : ""}
            </div>`
@@ -854,6 +1192,10 @@ async function apply3dResult(result, runId = currentRunId, autoSwitch = true) {
   lastReport.optimize3d = result;
   optimized3dUrl = `/runs/${runId}/optimize3d/optimized_3d.stl`;
   optimized3dDensityUrl = `/runs/${runId}/optimize3d/density_3d.png`;
+  const hasVolume = Boolean(result.density_volume && result.density_volume.bin);
+  optimized3dVolumeUrl = hasVolume ? `/runs/${runId}/optimize3d/density_3d.bin` : null;
+  optimized3dVolumeMetaUrl = hasVolume ? `/runs/${runId}/optimize3d/density_3d.json` : null;
+  if (!hasVolume) disposeVolumeMesh();
   if (autoSwitch) {
     showing3d = true;
     showingOptimized = false;
@@ -956,7 +1298,7 @@ async function start3d() {
     const r = await fetch(`/api/runs/${encodeURIComponent(runId)}/optimize3d`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: "{}",
+      body: JSON.stringify({ force: Boolean(lastReport?.optimize3d?.status === "done") }),
     });
     const d = await r.json();
     if (!r.ok) throw new Error(d.detail || `HTTP ${r.status}`);
@@ -1072,6 +1414,7 @@ el.panel.addEventListener("click", async (e) => {
     return;
   }
   if (e.target.closest("[data-opt3d]")) start3d();
+  if (e.target.closest("[data-volume]")) showVolume();
 });
 el.panel.addEventListener("input", (e) => {
   const input = e.target.closest("[data-param-field]");
@@ -1084,17 +1427,30 @@ el.panel.addEventListener("change", (e) => {
 
 function switchView(view) {
   currentView = view;
+  const isVolume = view === "volume";
   el.overlay.classList.toggle("hidden", view !== "density");
   el.overlay.classList.toggle("density-mode", view === "density");
   [...el.tabs.children].forEach((b) => b.classList.toggle("active", b.dataset.view === view));
   el.stressBtn.classList.toggle("active", view === "stress");
   el.densityBtn.classList.toggle("active", view === "density");
+  el.volumeBtn.classList.toggle("active", isVolume);
+  if (el.volumePanel) el.volumePanel.classList.toggle("hidden", !isVolume);
+  if (currentMesh) currentMesh.visible = !isVolume;
+  if (volumeMesh) volumeMesh.visible = isVolume;
+  if (volumeCage) volumeCage.visible = isVolume;
   applyStressColors(view === "stress");
+  if (isVolume) updateVolumeLegend();
+  else if (view === "model" && (showing3d || showingOptimized)) updateOptimizedLegend();
+  else updateLegend(lastReport);
 }
 
 function showTab(view, runId) {
   if (view !== "model" && !runId) {
     toast("先生成一条结构，再切云图/材料分布");
+    return;
+  }
+  if (view === "volume") {
+    showVolume(runId);
     return;
   }
   if (view === "density" && !optimizedUrl && !optimized3dUrl) {
@@ -1140,6 +1496,7 @@ async function renderRun(data) {
   paramEditBusy = false;
   showingOptimized = false;
   showing3d = false;
+  disposeVolumeMesh();
   const opt = lastReport.optimize || {};
   const opt3d = lastReport.optimize3d || {};
   optimizedUrl = opt.optimized_assembly_stl
@@ -1149,6 +1506,9 @@ async function renderRun(data) {
       : null;
   optimized3dUrl = opt3d.status === "done" && opt3d.optimized_stl ? `/runs/${data.run_id}/optimize3d/optimized_3d.stl` : null;
   optimized3dDensityUrl = optimized3dUrl ? `/runs/${data.run_id}/optimize3d/density_3d.png` : null;
+  const hasVolume = Boolean(opt3d.status === "done" && opt3d.density_volume && opt3d.density_volume.bin);
+  optimized3dVolumeUrl = hasVolume ? `/runs/${data.run_id}/optimize3d/density_3d.bin` : null;
+  optimized3dVolumeMetaUrl = hasVolume ? `/runs/${data.run_id}/optimize3d/density_3d.json` : null;
   renderHeading(data);
   renderModelBar();
   await loadStl(`/runs/${data.run_id}/model.stl`);
@@ -1169,6 +1529,9 @@ el.form.addEventListener("submit", async (e) => {
   optimizedUrl = null;
   optimized3dUrl = null;
   optimized3dDensityUrl = null;
+  optimized3dVolumeUrl = null;
+  optimized3dVolumeMetaUrl = null;
+  disposeVolumeMesh();
   showingOptimized = false;
   showing3d = false;
   paramEditing = false;
@@ -1309,6 +1672,9 @@ async function loadExisting(runId) {
     optimizedUrl = null;
     optimized3dUrl = null;
     optimized3dDensityUrl = null;
+    optimized3dVolumeUrl = null;
+    optimized3dVolumeMetaUrl = null;
+    disposeVolumeMesh();
     showingOptimized = false;
     showing3d = false;
     el.modelbar.classList.add("hidden");
@@ -1333,6 +1699,10 @@ async function loadExisting(runId) {
       : null;
   optimized3dUrl = opt3d.status === "done" && opt3d.optimized_stl ? `/runs/${runId}/optimize3d/optimized_3d.stl` : null;
   optimized3dDensityUrl = optimized3dUrl ? `/runs/${runId}/optimize3d/density_3d.png` : null;
+  const hasVolume = Boolean(opt3d.status === "done" && opt3d.density_volume && opt3d.density_volume.bin);
+  optimized3dVolumeUrl = hasVolume ? `/runs/${runId}/optimize3d/density_3d.bin` : null;
+  optimized3dVolumeMetaUrl = hasVolume ? `/runs/${runId}/optimize3d/density_3d.json` : null;
+  if (!hasVolume) disposeVolumeMesh();
   const qs = new URLSearchParams(window.location.search);
   const mat = qs.get("material");
   if (mat && MATERIALS[mat]) currentMaterial = mat;
@@ -1345,7 +1715,7 @@ async function loadExisting(runId) {
   renderPanel({ report, params, params_human: report.params_human || "" });
   el.panel.dataset.runId = runId;
   const tab = qs.get("tab");
-  showTab(tab === "stress" || tab === "density" ? tab : "model", runId);
+  showTab(tab === "stress" || tab === "density" || tab === "volume" ? tab : "model", runId);
   setNav("design");
   loadCode(runId);
 }
@@ -1497,6 +1867,22 @@ el.densityBtn.addEventListener("click", () => {
   if (currentView === "density") switchView("model");
   else showTab("density", currentRunId);
 });
+el.volumeBtn.addEventListener("click", () => {
+  if (currentView === "volume") switchView("model");
+  else showVolume(currentRunId);
+});
+el.volumeThreshold.addEventListener("input", (e) => {
+  volumeThreshold = Number(e.target.value);
+  updateVolumeUniforms();
+});
+el.volumeOpacity.addEventListener("input", (e) => {
+  volumeOpacity = Number(e.target.value);
+  updateVolumeUniforms();
+});
+el.volumeSteps.addEventListener("input", (e) => {
+  volumeSteps = Number(e.target.value);
+  updateVolumeUniforms();
+});
 el.compareBtn.addEventListener("click", async () => {
   if (!optimizedUrl && !optimized3dUrl) {
     toast("当前结果没有优化件，生成时勾选「拓扑优化」或先跑 3D 整件优化");
@@ -1571,6 +1957,7 @@ el.downloadCode.addEventListener("click", () => {
 
 /* ---------------- 启动 ---------------- */
 resize();
+
 tick();
 el.densityBtn.disabled = true;
 callHealth();

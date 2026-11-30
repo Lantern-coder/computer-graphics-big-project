@@ -2,6 +2,26 @@
 
 按里程碑标签归档，每次合并到 `main` 追加一条。
 
+## v0.2.5 — 3D 密度体渲染（2026-11-30）
+
+### 新增
+
+- `optimize3d` 额外导出 `density_3d.bin`（R8 uint8、x-fastest）、`density_3d.json`（shape / 体素尺寸 / 阈值）与 `density_3d.npy`（float32 原始场）；`report.optimize3d.density_volume` 记录路径与形状
+- 前端「体渲染」视图：Three.js `Data3DTexture` 上传密度体，背面立方体上做 ray-box 求交 + ray marching + Turbo 传递函数 + 前向 alpha 合成；阈值、不透明度、步数实时调
+- 顶面板淡色切片作为空间参照；体视图仍可在原模型/2.5D/3D 整件之间切换，图例切换为材料密度
+- `POST /api/runs/{id}/optimize3d` 新增 `force`，已完成的旧 3D run 可「重新计算 3D」补出体数据
+
+### 边界
+
+- 体渲染只改变同一密度场的观察方式，不回写 SIMP 结果、质量或校验；8 bit 量化只用于显示
+- WebGL2 不可用时拒绝进入体视图并提示，不静默退回假体渲染
+- 体素仍为粗网格，体渲染不等于网格平滑或可制造性验证
+
+### 验证
+
+- `pytest` **81 条**全绿（新增密度体导出/字节序、force 重算测试）；`ruff`、`npm run build` 通过
+- 真实 1.2×0.6×0.72 m 桌：`24×12×14` 密度体、4032 字节，页面显示 `R8 3D texture · 光线步进`
+
 ## v0.2.4 — 完整优化装配件与参数卡直接编辑（2026-11-30）
 
 ### 新增

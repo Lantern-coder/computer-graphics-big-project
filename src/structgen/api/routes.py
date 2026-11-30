@@ -56,6 +56,7 @@ class Optimize3DRequest(BaseModel):
     voxel_mm: float | None = Field(None, ge=10, le=120)
     volume_fraction: float | None = Field(None, ge=0.005, le=0.6)
     iterations: int | None = Field(None, ge=5, le=80)
+    force: bool = False
 
 
 @router.get("/health")
@@ -167,6 +168,7 @@ def start_optimize3d(run_id: str, req: Optimize3DRequest | None = None) -> dict:
         voxel_mm=req.voxel_mm,
         volume_fraction=req.volume_fraction,
         iterations=req.iterations,
+        force=req.force,
     )
     if job is None:
         active = optimize3d_jobs.active_for_run(run_id)

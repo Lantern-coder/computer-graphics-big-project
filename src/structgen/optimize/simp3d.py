@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 import time
 from collections.abc import Callable
@@ -463,6 +464,56 @@ def _save_density_png(density: np.ndarray, path: Path, title: str) -> str:
     return str(path)
 
 
+def _save_density_volume(
+    density: np.ndarray,
+    domain_mm: tuple[float, float, float],
+    threshold: float,
+    out: Path,
+) -> dict[str, Any]:
+    """导出 WebGL2 Data3DTexture 可直接读取的 R8 密度体。
+
+    numpy 里密度数组是 ``(nx, ny, nz)``，C 顺序展开时 z 变化最快；WebGL 3D
+    texture 要求 x 变化最快、z 最慢，所以先转置到 ``(nz, ny, nx)`` 再扁平化。
+    同时保留一份 float32 ``.npy``，方便离线切片/复算。
+    """
+    arr = np.asarray(density, dtype=np.float32)
+    nx, ny, nz = arr.shape
+    clipped = np.clip(arr, 0.0, 1.0)
+    # Data3DTexture: x-fastest, then y, then z.
+    raw = np.transpose(clipped, (2, 1, 0)).ravel(order="C")
+    u8 = np.rint(raw * 255.0).astype(np.uint8)
+    bin_path = out / "density_3d.bin"
+    u8.tofile(bin_path)
+    npy_path = out / "density_3d.npy"
+    np.save(npy_path, clipped)
+
+    dx, dy, dz = (float(domain_mm[i]) / arr.shape[i] for i in range(3))
+    meta = {
+        "format": "r8unorm",
+        "dtype": "uint8",
+        "layout": "x-fastest",
+        "shape": [int(nx), int(ny), int(nz)],
+        "domain_mm": [round(float(v), 3) for v in domain_mm],
+        "voxel_mm": [round(dx, 3), round(dy, 3), round(dz, 3)],
+        "threshold": round(float(threshold), 3),
+        "density_min": round(float(clipped.min()), 3),
+        "density_max": round(float(clipped.max()), 3),
+        "byte_length": int(u8.size),
+    }
+    meta_path = out / "density_3d.json"
+    meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {
+        "bin": str(bin_path),
+        "meta": str(meta_path),
+        "npy": str(npy_path),
+        "shape": meta["shape"],
+        "voxel_mm": meta["voxel_mm"],
+        "domain_mm": meta["domain_mm"],
+        "threshold": meta["threshold"],
+        "byte_length": meta["byte_length"],
+    }
+
+
 def _voxel_surface_mesh(
     density: np.ndarray,
     a: float,
@@ -631,6 +682,12 @@ def optimize3d(
         panels=panels,
         support_columns=support_columns,
     )
+    volume_info = _save_density_volume(
+        res["density"],
+        (a, b, c),
+        float(mesh_info["mesh_threshold_used"]),
+        out,
+    )
 
     mass_after = mesh_info["mesh_volume_mm3"] * rho
     mass_before = mass_total_g if mass_total_g > 0 else model_volume_mm3 * rho
@@ -664,6 +721,7 @@ def optimize3d(
         "mass_change_pct": round(delta_pct, 2),
         "mass_reduction_pct": round(max(0.0, -delta_pct), 2),
         "density_png": png,
+        "density_volume": volume_info,
         "load_notes": load_notes,
         "preserved_panels": len(panels),
         "note": note,

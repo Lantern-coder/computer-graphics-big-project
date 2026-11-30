@@ -377,6 +377,43 @@ svg polygon { fill: currentColor; stroke: none; }
   box-shadow: 0 0 14px rgba(56, 189, 248, 0.2);
 }
 .legend-scale { display: flex; justify-content: space-between; font-size: 9.5px; color: #7286a1; }
+.legend.volume-mode .legend-bar {
+  background: linear-gradient(90deg, #0b1f4d, #1265b0 26%, #19c7c9 48%, #f5d24a 72%, #ef6a32 100%);
+  box-shadow: 0 0 16px rgba(25, 199, 201, 0.28);
+}
+.legend.optimized-mode .legend-bar,
+.legend.optimized-mode .legend-scale { display: none; }
+
+.volume-panel {
+  position: absolute; top: 62px; right: 18px; z-index: 4;
+  width: 224px; padding: 10px 11px;
+  border-radius: 12px; border: 1px solid rgba(38, 58, 86, 0.85);
+  background: rgba(8, 17, 31, 0.78); backdrop-filter: blur(12px);
+  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.32);
+  font-size: 10px; color: #9db0c9;
+}
+.volume-panel.hidden { display: none; }
+.volume-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+.volume-head strong { font-size: 11px; color: #d9f8f3; font-weight: 600; }
+.volume-head span { font-size: 9px; color: #5eead4; letter-spacing: 0.02em; }
+.volume-panel label {
+  display: grid; grid-template-columns: 52px minmax(0, 1fr) 35px;
+  align-items: center; gap: 7px; margin-top: 6px;
+}
+.volume-panel input[type="range"] { width: 100%; accent-color: #2dd4bf; cursor: pointer; }
+.volume-panel output { text-align: right; color: #c7d5e8; font-variant-numeric: tabular-nums; }
+.volume-meta { margin-top: 8px; padding-top: 7px; border-top: 1px solid #1d3049; line-height: 1.45; color: #7188a4; font-size: 9.5px; }
+
+@media (max-width: 900px) {
+  .stage-toolbar {
+    left: 10px; right: 10px; transform: none;
+    width: auto; max-width: none; overflow-x: auto;
+    justify-content: flex-start;
+  }
+  .stage-toolbar button { flex: 0 0 auto; }
+  .volume-panel { width: 196px; right: 10px; }
+  .volume-head span { display: none; }
+}
 
 .stage-toolbar {
   position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 4;
@@ -497,6 +534,7 @@ svg polygon { fill: currentColor; stroke: none; }
 .opt3d-btn small { color: #7dd3c7; font-size: 9.5px; font-weight: 400; }
 .opt3d-btn:hover:not(:disabled) { border-color: rgba(94, 234, 212, 0.7); background: linear-gradient(135deg, rgba(45, 212, 191, 0.24), rgba(56, 189, 248, 0.16)); }
 .opt3d-btn:disabled { opacity: 0.55; cursor: wait; }
+.opt3d-btn.volume-open-btn { margin-top: 7px; background: rgba(20, 47, 66, 0.68); }
 .opt3d-status { margin-top: 7px; font-size: 10px; line-height: 1.5; color: #8fa5bf; }
 .opt3d-status.warn { color: #fca5a5; }
 .opt3d-hint { margin-top: 5px; font-size: 9.5px; line-height: 1.45; color: #667b95; }
