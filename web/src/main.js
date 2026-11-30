@@ -121,9 +121,12 @@ ground.receiveShadow = true;
 scene.add(ground);
 
 let currentMesh = null;
+let ghostMesh = null;
 let currentRunId = null;
 let optimizedUrl = null;
 let optimized3dUrl = null;
+let optimized3dSupportUrl = null;
+let optimized3dPanelUrl = null;
 let optimized3dDensityUrl = null;
 let optimized3dVolumeUrl = null;
 let optimized3dVolumeMetaUrl = null;
@@ -171,6 +174,10 @@ function meshMaterial(tint) {
     vertexColors: false,
   });
   mat.wireframe = wireframe;
+  if (tint === 0x5eead4) {
+    mat.emissive = new THREE.Color(0x0b4a44);
+    mat.emissiveIntensity = 0.45;
+  }
   return mat;
 }
 
@@ -292,7 +299,11 @@ function tick() {
 }
 
 function frameObject(object) {
-  const box = new THREE.Box3().setFromObject(object);
+  const objects = Array.isArray(object) ? object.filter(Boolean) : [object];
+  if (!objects.length) return;
+  const box = new THREE.Box3();
+  for (const item of objects) box.expandByObject(item);
+  if (box.isEmpty()) return;
   const size = box.getSize(new THREE.Vector3());
   const center = box.getCenter(new THREE.Vector3());
   const radius = Math.max(size.length() * 0.5 * 1.04, 1);
@@ -339,6 +350,7 @@ function loadStl(url, tint) {
     new STLLoader().load(
       url,
       (geometry) => {
+        disposeGhostMesh();
         if (currentMesh) {
           scene.remove(currentMesh);
           currentMesh.geometry.dispose();
@@ -361,6 +373,61 @@ function loadStl(url, tint) {
       reject,
     );
   });
+}
+
+function disposeGhostMesh() {
+  if (!ghostMesh) return;
+  scene.remove(ghostMesh);
+  ghostMesh.geometry.dispose();
+  ghostMesh.material.dispose();
+  ghostMesh = null;
+}
+
+function loadGhostStl(url) {
+  return new Promise((resolve, reject) => {
+    new STLLoader().load(
+      url,
+      (geometry) => {
+        disposeGhostMesh();
+        geometry.computeVertexNormals();
+        const material = new THREE.MeshStandardMaterial({
+          color: 0xb9c9d6,
+          metalness: 0.05,
+          roughness: 0.72,
+          transparent: true,
+          opacity: 0.16,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        ghostMesh = new THREE.Mesh(geometry, material);
+        ghostMesh.rotation.x = -Math.PI / 2;
+        ghostMesh.renderOrder = 8;
+        ghostMesh.visible = currentView !== "volume" && showing3d && !wireframe;
+        scene.add(ghostMesh);
+        resolve(true);
+      },
+      undefined,
+      reject,
+    );
+  });
+}
+
+async function load3dComposite() {
+  if (!optimized3dUrl) return;
+  if (optimized3dSupportUrl) {
+    try {
+      await loadStl(cacheBust(optimized3dSupportUrl), 0x5eead4);
+      if (optimized3dPanelUrl) {
+        await loadGhostStl(cacheBust(optimized3dPanelUrl));
+        frameObject([currentMesh, ghostMesh]);
+      }
+      return;
+    } catch (err) {
+      disposeGhostMesh();
+      toast(`3D 支撑分离件加载失败，回退整件网格：${err.message || "未知错误"}`);
+    }
+  }
+  await loadStl(cacheBust(optimized3dUrl), 0x5eead4);
 }
 
 /* ---------------- 3D 密度体渲染（WebGL2 Data3DTexture + ray marching） ---------------- */
@@ -624,8 +691,8 @@ function updateVolumeLegend() {
 function updateOptimizedLegend() {
   el.legend.classList.remove("volume-mode");
   el.legend.classList.add("optimized-mode");
-  if (el.legendTitle) el.legendTitle.textContent = showing3d ? "3D 概念件" : "2.5D 优化件";
-  if (el.legendNote) el.legendNote.textContent = showing3d ? "粗网格支撑 · 非受力云图" : "面板拓扑 · 非受力云图";
+  if (el.legendTitle) el.legendTitle.textContent = showing3d ? "3D 支撑件" : "2.5D 优化件";
+  if (el.legendNote) el.legendNote.textContent = showing3d ? "支撑实体 · 面板半透明 · 非受力云图" : "面板拓扑 · 非受力云图";
   if (el.legendMax) el.legendMax.textContent = "—";
   const first = el.legend.querySelector(".legend-scale span");
   if (first) first.textContent = "0";
@@ -651,7 +718,7 @@ async function showVolume(runId = currentRunId) {
       showing3d = true;
       showingOptimized = false;
       if (optimized3dUrl) {
-        await loadStl(cacheBust(optimized3dUrl), 0x5eead4);
+        await load3dComposite();
       }
     }
     switchView("volume");
@@ -830,7 +897,7 @@ function updateSubtitle() {
   let text = tags.length
     ? tags.join(" · ")
     : `${p.load_kg ? `设计载荷 ${p.load_kg} kg · ` : ""}可校验 · 可优化`;
-  if (showing3d) text += " · 3D 整件概念优化";
+  if (showing3d) text += " · 3D 整件概念优化 · 支撑高亮";
   else if (showingOptimized) text += " · 2.5D 优化面板";
   el.modelSubtitle.textContent = text;
 }
@@ -930,7 +997,7 @@ function renderModelBar() {
     : "";
   const canRun3d = lastReport && (lastReport.status === "ok" || !lastReport.status);
   const after3dBtn = canRun3d
-    ? `<button data-model="after3d" title="${optimized3dUrl ? "3D 整件概念优化" : "按需计算 3D 整件概念优化"}" class="${showing3d ? "active" : ""}" ${opt3dJobId ? "disabled" : ""}>${opt3dJobId ? "3D 计算中" : "3D 整件"}</button>`
+    ? `<button data-model="after3d" title="${optimized3dUrl ? "3D 整件概念优化（支撑高亮、面板半透明）" : "按需计算 3D 整件概念优化"}" class="${showing3d ? "active" : ""}" ${opt3dJobId ? "disabled" : ""}>${opt3dJobId ? "3D 计算中" : "3D 整件"}</button>`
     : "";
   const toggle = beforeBtn + after2dBtn + after3dBtn;
   const mats = Object.entries(MATERIALS)
@@ -974,7 +1041,7 @@ function downloadStl() {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  step(`已导出 ${name}（${use3d ? "3D 整件概念模型" : isAssembly ? "2.5D 完整优化装配" : optimized ? "2.5D 优化面板" : "原模型"}）`);
+  step(`已导出 ${name}（${use3d ? "3D 整件概念模型（含保留面板）" : isAssembly ? "2.5D 完整优化装配" : optimized ? "2.5D 优化面板" : "原模型"}）`);
 }
 
 el.modelbar.addEventListener("click", async (e) => {
@@ -1008,7 +1075,7 @@ el.modelbar.addEventListener("click", async (e) => {
   switchView("model");
   try {
     if (showing3d && optimized3dUrl) {
-      await loadStl(cacheBust(optimized3dUrl), 0x5eead4);
+      await load3dComposite();
     } else if (showingOptimized && optimizedUrl) {
       await loadStl(cacheBust(optimizedUrl), 0x86b7ff);
     } else {
@@ -1057,7 +1124,11 @@ function renderPanel(data) {
   const o3meta = o3done
     ? `网格 ${(o3.grid || []).join("×")} · ${fmt(o3.mass_before_g / 1000, 2)} → ${fmt(o3.mass_after_g / 1000, 2)} kg（${
         o3.mass_change_pct > 0 ? "+" : ""
-      }${fmt(o3.mass_change_pct, 1)}%）`
+      }${fmt(o3.mass_change_pct, 1)}%）${
+        o3.mesh_lower_volume_mm3 != null && o3.mesh_panel_volume_mm3 != null
+          ? ` · 支撑 ${fmt(o3.mesh_lower_volume_mm3 / 1e6, 2)} L / 保留面板 ${fmt(o3.mesh_panel_volume_mm3 / 1e6, 2)} L`
+          : ""
+      }`
     : o3.status === "error"
       ? `失败：${escapeHtml(o3.error || "未知错误")}`
       : o3running
@@ -1155,7 +1226,7 @@ function renderPanel(data) {
       currentRunId && rep.status !== "clarify" && rep.status !== "reject"
         ? `<div class="panel-section opt3d-section">
              <div class="section-title"><span>整件 3D 优化</span><small>按需 · 不占用生成</small></div>
-             <p class="opt3d-copy">2.5D 只优化桌面/座面；3D 保留面板，优化下面的支撑结构。体素结果仅作概念材料分布。</p>
+             <p class="opt3d-copy">2.5D 只优化桌面/座面；3D 保留面板，优化下面的支撑结构。3D 视图默认把支撑件高亮、保留面板做成半透明外廓，便于直接看出优化位置。</p>
              <button class="opt3d-btn" data-opt3d ${!canRun3d || o3running ? "disabled" : ""}>${o3button}<small>粗网格 · 约 1–2 分钟</small></button>
              ${o3done && optimized3dVolumeUrl ? '<button class="opt3d-btn volume-open-btn" data-volume>打开 3D 密度体渲染<small>R8 3D texture · 光线步进</small></button>' : ""}
              <div class="opt3d-status" id="opt3dStatus">${o3meta}</div>
@@ -1196,6 +1267,8 @@ async function apply3dResult(result, runId = currentRunId, autoSwitch = true) {
   lastReport = lastReport || {};
   lastReport.optimize3d = result;
   optimized3dUrl = `/runs/${runId}/optimize3d/optimized_3d.stl`;
+  optimized3dSupportUrl = result.support_stl ? `/runs/${runId}/optimize3d/optimized_3d_support.stl` : null;
+  optimized3dPanelUrl = result.panel_stl ? `/runs/${runId}/optimize3d/optimized_3d_panels.stl` : null;
   optimized3dDensityUrl = `/runs/${runId}/optimize3d/density_3d.png`;
   const hasVolume = Boolean(result.density_volume && result.density_volume.bin);
   optimized3dVolumeUrl = hasVolume ? `/runs/${runId}/optimize3d/density_3d.bin` : null;
@@ -1223,7 +1296,7 @@ async function apply3dResult(result, runId = currentRunId, autoSwitch = true) {
     );
     return;
   }
-  await loadStl(cacheBust(optimized3dUrl), 0x5eead4);
+  await load3dComposite();
   switchView("model");
   setNav("optimize");
   step(
@@ -1441,6 +1514,7 @@ function switchView(view) {
   el.volumeBtn.classList.toggle("active", isVolume);
   if (el.volumePanel) el.volumePanel.classList.toggle("hidden", !isVolume);
   if (currentMesh) currentMesh.visible = !isVolume;
+  if (ghostMesh) ghostMesh.visible = !isVolume && showing3d && !wireframe;
   if (volumeMesh) volumeMesh.visible = isVolume;
   if (volumeCage) volumeCage.visible = isVolume;
   applyStressColors(view === "stress");
@@ -1502,6 +1576,7 @@ async function renderRun(data) {
   showingOptimized = false;
   showing3d = false;
   disposeVolumeMesh();
+  disposeGhostMesh();
   const opt = lastReport.optimize || {};
   const opt3d = lastReport.optimize3d || {};
   optimizedUrl = opt.optimized_panel_stl || opt.optimized_stl
@@ -1510,6 +1585,8 @@ async function renderRun(data) {
       ? `/runs/${data.run_id}/optimize/optimized_assembly.stl`
       : null;
   optimized3dUrl = opt3d.status === "done" && opt3d.optimized_stl ? `/runs/${data.run_id}/optimize3d/optimized_3d.stl` : null;
+  optimized3dSupportUrl = optimized3dUrl && opt3d.support_stl ? `/runs/${data.run_id}/optimize3d/optimized_3d_support.stl` : null;
+  optimized3dPanelUrl = optimized3dUrl && opt3d.panel_stl ? `/runs/${data.run_id}/optimize3d/optimized_3d_panels.stl` : null;
   optimized3dDensityUrl = optimized3dUrl ? `/runs/${data.run_id}/optimize3d/density_3d.png` : null;
   const hasVolume = Boolean(opt3d.status === "done" && opt3d.density_volume && opt3d.density_volume.bin);
   optimized3dVolumeUrl = hasVolume ? `/runs/${data.run_id}/optimize3d/density_3d.bin` : null;
@@ -1533,10 +1610,13 @@ el.form.addEventListener("submit", async (e) => {
   el.send.disabled = true;
   optimizedUrl = null;
   optimized3dUrl = null;
+  optimized3dSupportUrl = null;
+  optimized3dPanelUrl = null;
   optimized3dDensityUrl = null;
   optimized3dVolumeUrl = null;
   optimized3dVolumeMetaUrl = null;
   disposeVolumeMesh();
+  disposeGhostMesh();
   showingOptimized = false;
   showing3d = false;
   paramEditing = false;
@@ -1676,10 +1756,13 @@ async function loadExisting(runId) {
     currentRunId = null;
     optimizedUrl = null;
     optimized3dUrl = null;
+    optimized3dSupportUrl = null;
+    optimized3dPanelUrl = null;
     optimized3dDensityUrl = null;
     optimized3dVolumeUrl = null;
     optimized3dVolumeMetaUrl = null;
     disposeVolumeMesh();
+    disposeGhostMesh();
     showingOptimized = false;
     showing3d = false;
     el.modelbar.classList.add("hidden");
@@ -1703,6 +1786,8 @@ async function loadExisting(runId) {
       ? `/runs/${runId}/optimize/optimized_assembly.stl`
       : null;
   optimized3dUrl = opt3d.status === "done" && opt3d.optimized_stl ? `/runs/${runId}/optimize3d/optimized_3d.stl` : null;
+  optimized3dSupportUrl = optimized3dUrl && opt3d.support_stl ? `/runs/${runId}/optimize3d/optimized_3d_support.stl` : null;
+  optimized3dPanelUrl = optimized3dUrl && opt3d.panel_stl ? `/runs/${runId}/optimize3d/optimized_3d_panels.stl` : null;
   optimized3dDensityUrl = optimized3dUrl ? `/runs/${runId}/optimize3d/density_3d.png` : null;
   const hasVolume = Boolean(opt3d.status === "done" && opt3d.density_volume && opt3d.density_volume.bin);
   optimized3dVolumeUrl = hasVolume ? `/runs/${runId}/optimize3d/density_3d.bin` : null;
@@ -1715,7 +1800,11 @@ async function loadExisting(runId) {
   showingOptimized = !showing3d && qs.get("view") === "opt" && !!optimizedUrl;
   renderHeading({ params, report });
   renderModelBar();
-  await loadStl(showing3d ? optimized3dUrl : showingOptimized ? optimizedUrl : `/runs/${runId}/model.stl`, showing3d ? 0x5eead4 : showingOptimized ? 0x86b7ff : undefined);
+  if (showing3d) {
+    await load3dComposite();
+  } else {
+    await loadStl(showingOptimized ? optimizedUrl : `/runs/${runId}/model.stl`, showingOptimized ? 0x86b7ff : undefined);
+  }
   renderMetrics(report);
   renderPanel({ report, params, params_human: report.params_human || "" });
   el.panel.dataset.runId = runId;
@@ -1811,6 +1900,7 @@ el.modalBody.addEventListener("click", (e) => {
   } else if (key === "wire") {
     wireframe = !wireframe;
     if (currentMesh) currentMesh.material.wireframe = wireframe;
+    if (ghostMesh) ghostMesh.visible = showing3d && !wireframe && currentView !== "volume";
     sw.classList.toggle("on", wireframe);
     el.wireBtn.classList.toggle("active", wireframe);
   }
@@ -1845,7 +1935,8 @@ el.mainnav.addEventListener("click", async (e) => {
     showing3d = !!optimized3dUrl;
     showingOptimized = !showing3d && !!optimizedUrl;
     switchView("model");
-    await loadStl(cacheBust(showing3d ? optimized3dUrl : optimizedUrl), showing3d ? 0x5eead4 : 0x86b7ff);
+    if (showing3d) await load3dComposite();
+    else await loadStl(cacheBust(optimizedUrl), 0x86b7ff);
     renderModelBar();
     renderMetrics(lastReport);
   } else if (nav === "docs") {
@@ -1899,10 +1990,14 @@ el.compareBtn.addEventListener("click", async () => {
   showing3d = next3d;
   showingOptimized = next2d;
   switchView("model");
-  await loadStl(
-    cacheBust(showing3d ? optimized3dUrl : showingOptimized ? optimizedUrl : `/runs/${currentRunId}/model.stl`),
-    showing3d ? 0x5eead4 : showingOptimized ? 0x86b7ff : undefined,
-  );
+  if (showing3d) {
+    await load3dComposite();
+  } else {
+    await loadStl(
+      cacheBust(showingOptimized ? optimizedUrl : `/runs/${currentRunId}/model.stl`),
+      showingOptimized ? 0x86b7ff : undefined,
+    );
+  }
   renderModelBar();
   renderMetrics(lastReport);
 });
@@ -1913,13 +2008,14 @@ el.viewPresets.addEventListener("click", (e) => {
 });
 el.resetBtn.addEventListener("click", () => {
   if (currentMesh) {
-    frameObject(currentMesh);
+    frameObject(ghostMesh ? [currentMesh, ghostMesh] : currentMesh);
     setPreset("iso");
   }
 });
 el.wireBtn.addEventListener("click", () => {
   wireframe = !wireframe;
   if (currentMesh) currentMesh.material.wireframe = wireframe;
+  if (ghostMesh) ghostMesh.visible = showing3d && !wireframe && currentView !== "volume";
   el.wireBtn.classList.toggle("active", wireframe);
 });
 

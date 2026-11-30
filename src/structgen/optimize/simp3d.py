@@ -593,10 +593,20 @@ def _voxel_surface_mesh(
         mesh.export(glb)
     except Exception:  # noqa: BLE001
         glb = None
+    support_stl = out / "optimized_3d_support.stl"
+    lower.export(support_stl)
+    panel_stl = None
+    if panels:
+        panel_stl = out / "optimized_3d_panels.stl"
+        panel_mesh = trimesh.util.concatenate(panels)
+        panel_mesh.merge_vertices()
+        panel_mesh.export(panel_stl)
     lower_volume = float(active.sum()) * dx * dy * dz
     return {
         "optimized_stl": str(stl),
         "optimized_glb": str(glb) if glb else None,
+        "support_stl": str(support_stl),
+        "panel_stl": str(panel_stl) if panel_stl else None,
         "mesh_volume_mm3": round(lower_volume + panel_volume, 1),
         "mesh_lower_volume_mm3": round(lower_volume, 1),
         "mesh_panel_volume_mm3": round(panel_volume, 1),

@@ -47,7 +47,7 @@ copy .env.example .env      # Windows
 python -m structgen run "做一张 1.2 米长、0.6 米深、承重 30 公斤、四条腿、极简风原木餐桌"
 ```
 
-产物在 `runs/<时间>-<提示词>/`：`model.stl` `model.step` `model.glb` `model_code.py` `params.json` `report.json` `trace.jsonl` `stress.png` `views.png` `optimize/density.png` `optimize/optimized_assembly.stl`（完整装配）`optimize/optimized_panel.stl`（SIMP 面板诊断件）。
+产物在 `runs/<时间>-<提示词>/`：`model.stl` `model.step` `model.glb` `model_code.py` `params.json` `report.json` `trace.jsonl` `stress.png` `views.png` `optimize/density.png` `optimize/optimized_assembly.stl`（完整装配）`optimize/optimized_panel.stl`（SIMP 面板诊断件）；跑过 3D 后还有 `optimize3d/optimized_3d.stl`（整件并集）、`optimized_3d_support.stl`（支撑件）、`optimized_3d_panels.stl`（保留面板 ghost）与 `density_3d.png`。
 
 ### 开界面
 
@@ -107,7 +107,7 @@ configs/         默认配置、材料库、提示词版本
 | 力学近似 + 云图 | ✅ | `stress.png`，`docs/method.md` 误差声明 |
 | 手算对照 ≤15% | ✅（实测 0.00%） | `python -m structgen handcalc` |
 | SIMP 2.5D 优化 + 完整装配 | ✅ 完整装配 13.01→8.83 kg（−32.1%）、面板本身 −37.0%、挠度 +6.0%；2.5D 视图展示单独面板件，完整装配保留导出/诊断 | `optimize/optimized_assembly.stl`、`optimize/optimized_panel.stl` |
-| 按需整件 3D SIMP | ✅ 参数卡/模型条「3D 整件」触发；桌 50 mm 体素、24×12×14、约 100 s，椅 25 mm 体素并按四条腿位补齐竖向腿列，保留面板后与体素支撑并集 | `runs/<id>/optimize3d/optimized_3d.stl` |
+| 按需整件 3D SIMP | ✅ 参数卡/模型条「3D 整件」触发；桌 50 mm 体素、24×12×14、约 100 s，椅 25 mm 体素并按四条腿位补齐竖向腿列；导出整件并集 `optimized_3d.stl`，另拆 `optimized_3d_support.stl` / `optimized_3d_panels.stl`，前端支撑高亮、面板半透明 | `runs/<id>/optimize3d/` |
 | 3D 密度体渲染 | ✅ `density_3d.bin`（R8/x-fastest）+ `density_3d.json` + `density_3d.npy`；Three.js `Data3DTexture` + ray marching，阈值/不透明度/步数实时调 | 工具条「体渲染」、右栏「打开 3D 密度体渲染」 |
 | 22 条评测（LLM 模式 v4-flash，含优化） | ✅ match 100%、一次/三轮内 100%、平均面板减重 37.0%、p50 13.9s | `eval/report/summary.md` |
 | 界面同屏 | ✅ WoodFlow 三栏：对话 / 3D 视口 / 参数+代码 / 底部指标；模型库、受力示意、原模型 ↔ 2.5D 面板切换、3D 密度体渲染 | `web/` |

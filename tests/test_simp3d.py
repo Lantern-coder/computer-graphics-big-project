@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+import trimesh
 
 from structgen.api import optimize3d_jobs
 from structgen.optimize.simp3d import _save_density_volume, hex8_stiffness, optimize3d
@@ -44,7 +45,14 @@ def test_optimize3d_small_table_exports_mesh(tmp_path: Path) -> None:
     assert result["preserved_panels"] == 1
     stl = Path(result["optimized_stl"])
     assert stl.exists() and stl.stat().st_size > 1000
-    assert result["mesh_volume_mm3"] > 0
+    support_stl = Path(result["support_stl"])
+    assert support_stl.exists()
+    support = trimesh.load(support_stl)
+    assert support.volume > 0
+    panel_stl = Path(result["panel_stl"])
+    assert panel_stl.exists()
+    assert trimesh.load(panel_stl).volume > 0
+    assert result["mesh_lower_volume_mm3"] > 0
     assert result["mass_after_g"] > 0
     assert Path(result["density_png"]).exists()
     volume = result["density_volume"]
