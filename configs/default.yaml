@@ -23,6 +23,18 @@ optimize:
   mesh_threshold: 0.5       # 密度阈值，> 该值视为保留材料
   export_mesh: true
 
+# 按需整件 3D SIMP：默认粗网格，只有用户点击“整件 3D 优化”才运行
+optimize3d:
+  enabled: true
+  voxel_mm: 50              # 水平体素；椅类代码内自动细到 25 mm，避免 20–30 mm 腿占不满一格
+  voxel_z_mm: 50            # 竖向体素；更细会更慢，50 mm 约 1–2 分钟
+  max_elements: 9000
+  iterations: 20
+  penal: 3.0
+  filter_radius: 1.5
+  solver_move: 0.2
+  mesh_threshold: 0.3       # 粗网格下 0.5 会丢掉大量中间密度
+
 llm:
   provider: openai-compatible
   temperature: 0.0

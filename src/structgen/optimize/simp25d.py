@@ -11,6 +11,7 @@ from typing import Any
 import numpy as np
 
 from structgen import load_config
+from structgen.geometry.registry import build_layout
 from structgen.materials import get_material
 from structgen.optimize.simp2d import simp
 from structgen.schema import BridgeSpec, ChairSpec, ShelfSpec, SpecModel, TableSpec
@@ -27,6 +28,90 @@ def panel_of(spec: SpecModel) -> tuple[float, float, float, str]:
     if isinstance(spec, ShelfSpec):
         return spec.width_mm, spec.depth_mm, spec.board_thickness_mm, "层板"
     return 1000.0, 500.0, 20.0, "面板"
+
+
+def _panel_placements(spec: SpecModel) -> tuple[list[dict[str, Any]], list[float]]:
+    """返回不参与 2.5D 优化的支撑基元，以及优化面板的原顶面高度。
+
+    桌/桥替换第一块面板；椅保留腿与靠背；置物架对每一层应用同一层板优化结果。
+    新面板顶面与原面板顶面对齐，厚度向下增加，整体外形高度不变。
+    """
+    prims = build_layout(spec).prims
+    if isinstance(spec, TableSpec):
+        return prims[1:], [spec.height_mm]
+    if isinstance(spec, ChairSpec):
+        return prims[1:], [spec.seat_height_mm]
+    if isinstance(spec, BridgeSpec):
+        return prims[1:], [spec.height_mm]
+    if isinstance(spec, ShelfSpec):
+        # 模板前两项是两块侧板，其余每项是一层层板。
+        return prims[:2], [p["center"][2] + p["size"][2] / 2.0 for p in prims[2:]]
+    return prims[1:], [700.0]
+
+
+def _prim_mesh(prim: dict[str, Any]) -> Any:
+    import trimesh
+
+    if prim["kind"] == "box":
+        mesh = trimesh.creation.box(extents=prim["size"])
+    else:
+        mesh = trimesh.creation.cylinder(radius=prim["radius"], height=prim["height"], sections=48)
+    mesh.apply_translation(prim["center"])
+    return mesh
+
+
+def _export_optimized_assembly(
+    panel_stl: Path,
+    spec: SpecModel,
+    thickness_after: float,
+    rho: float,
+    out: Path,
+) -> dict[str, Any]:
+    """把优化面板放回原顶面位置，与原支撑合成可预览/可打印的完整优化件。"""
+    import trimesh
+
+    support_prims, panel_tops = _panel_placements(spec)
+    source = trimesh.load(panel_stl, force="mesh")
+    pieces = [_prim_mesh(p) for p in support_prims]
+    for top_z in panel_tops:
+        panel = source.copy()
+        # 面板 STL 自身位于 z=0..t_after；顶面对齐，厚度向下增长。
+        panel.apply_translation((0.0, 0.0, top_z - thickness_after))
+        pieces.append(panel)
+
+    mesh = trimesh.util.concatenate(pieces)
+    export_mode = "concatenate"
+    try:
+        fused = trimesh.boolean.union(pieces, engine="manifold")
+        if fused is not None and len(fused.faces) > 0:
+            mesh = fused
+            export_mode = "manifold_union"
+    except Exception:  # noqa: BLE001 - 布尔失败仍保留完整装配，不让主流程失败
+        pass
+    mesh.merge_vertices()
+    stl_path = out / "optimized_assembly.stl"
+    glb_path = out / "optimized_assembly.glb"
+    mesh.export(stl_path)
+    try:
+        mesh.export(glb_path)
+    except Exception:  # noqa: BLE001
+        glb_path = None
+    volume = float(abs(mesh.volume))
+    return {
+        "optimized_assembly_stl": str(stl_path),
+        "optimized_assembly_glb": str(glb_path) if glb_path else None,
+        "assembly_export_mode": export_mode,
+        "assembly_panel_count": len(panel_tops),
+        "assembly_support_prims": len(support_prims),
+        "assembly_volume_mm3": round(volume, 1),
+        "assembly_mass_g": round(volume * rho, 1),
+        "assembly_triangles": int(len(mesh.faces)),
+        "assembly_watertight": bool(mesh.is_watertight),
+        "assembly_single_shell": int(mesh.body_count) == 1,
+        "assembly_bbox_mm": [round(float(v), 2) for v in mesh.extents],
+        "assembly_self_intersections": _self_intersections(mesh),
+        "assembly_bounds": [[round(float(v), 3) for v in row] for row in mesh.bounds],
+    }
 
 
 def _save_density_png(density: np.ndarray, path: Path, title: str) -> str:
@@ -160,29 +245,40 @@ def optimize(
     thickness_after = t * lambda_t
     residual_ratio = ratio / lambda_t ** 3
 
-    mass_after_panel = panel_mass * opt["volume_fraction_actual"] * lambda_t
-    mass_reduction = 1.0 - mass_after_panel / max(panel_mass, 1e-12)
+    _, panel_tops = _panel_placements(spec)
+    panel_count = len(panel_tops)
+    panel_mass_before = panel_mass * panel_count
+    mass_after_panel = panel_mass_before * opt["volume_fraction_actual"] * lambda_t
+    mass_reduction_panel = 1.0 - mass_after_panel / max(panel_mass_before, 1e-12)
     delta_before = float(analysis.get("max_deflection_mm", 0.0))
     delta_after = delta_before * residual_ratio if delta_before > 0 else 0.0
-    total_after = mass_total_g - (panel_mass - mass_after_panel)
+    total_after_est = mass_total_g - (panel_mass_before - mass_after_panel)
 
     out = Path(out_dir) / "optimize"
     out.mkdir(parents=True, exist_ok=True)
     png = _save_density_png(opt["density"], out / "density.png", f"{label} SIMP 材料分布（体积分数 {volfrac:.2f}）")
 
     mesh_info: dict[str, Any] = {}
+    assembly_info: dict[str, Any] = {}
     if export_mesh:
         try:
             mesh_info = _export_optimized_panel(opt["density"], a, b, thickness_after, out, mesh_thr)
             mesh_info["mesh_mass_g"] = round(mesh_info["mesh_volume_mm3"] * rho, 1)
+            assembly_info = _export_optimized_assembly(
+                Path(mesh_info["optimized_stl"]), spec, thickness_after, rho, out
+            )
         except Exception as exc:  # noqa: BLE001 - 网格导出失败不影响指标与主流程
-            mesh_info = {"mesh_error": f"{type(exc).__name__}: {exc}"}
+            mesh_info = {**mesh_info, "mesh_error": f"{type(exc).__name__}: {exc}"}
 
+    # 有完整装配网格时以网格实测体积为准；没有时退回参数化体积估算。
+    total_after = float(assembly_info.get("assembly_mass_g", total_after_est))
+    mass_reduction_total = 1.0 - total_after / max(mass_total_g, 1e-12)
     thr = mesh_thr
     filled = float((opt["density"] > thr).mean())
-    return {
+    result = {
         "backend": "simp25d",
         "panel": label,
+        "panel_count": panel_count,
         "domain_mm": [a, b],
         "thickness_mm": t,
         "thickness_after_mm": round(thickness_after, 1),
@@ -193,11 +289,14 @@ def optimize(
         "volume_fraction_target": volfrac,
         "volume_fraction_actual": opt["volume_fraction_actual"],
         "coverage_after_threshold": filled,
-        "mass_panel_before_g": panel_mass,
+        "mass_panel_each_before_g": panel_mass,
+        "mass_panel_before_g": panel_mass_before,
         "mass_panel_after_g": mass_after_panel,
         "mass_total_before_g": mass_total_g,
+        "mass_total_after_est_g": total_after_est,
         "mass_total_after_g": total_after,
-        "mass_reduction_pct": mass_reduction * 100.0,
+        "mass_reduction_pct": mass_reduction_total * 100.0,
+        "panel_mass_reduction_pct": mass_reduction_panel * 100.0,
         "relative_stiffness_disp_ratio": ratio,
         "deflection_before_mm": delta_before,
         "deflection_after_mm": delta_after,
@@ -205,10 +304,19 @@ def optimize(
         "compliance_history": opt["compliance_history"],
         "density_png": png,
         **mesh_info,
-        "passes_mass": mass_reduction >= 0.20,
+        **assembly_info,
+        "passes_mass": mass_reduction_total >= 0.20,
         "passes_deflection": (residual_ratio - 1.0) <= 0.1001,
         "note": (
             f"平面 SIMP 体积分数 {opt['volume_fraction_actual']:.2f}；挤出厚度 {t:.1f}→{thickness_after:.1f} mm（×{lambda_t:.2f}）"
-            "，按板弯曲刚度 ∝ t³ 守回挠度约束。挠度为模型折算，非三维重分析，报告中需注明"
+            "，按板弯曲刚度 ∝ t³ 守回挠度约束。优化面板已与原支撑合成完整装配件；"
+            "整件减重按装配网格体积计算，挠度仍为模型折算，非三维重分析"
         ),
     }
+    result["optimized_panel_stl"] = mesh_info.get("optimized_stl")
+    result["optimized_panel_glb"] = mesh_info.get("optimized_glb")
+    if assembly_info.get("optimized_assembly_stl"):
+        # 新 run 的默认优化件是完整装配；面板文件保留作诊断与单独打印。
+        result["optimized_stl"] = assembly_info["optimized_assembly_stl"]
+        result["optimized_glb"] = assembly_info.get("optimized_assembly_glb")
+    return result

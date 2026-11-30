@@ -1,54 +1,171 @@
-"""约束式多轮修改（P1）：在保持载荷与安全系数的前提下改尺寸。
+"""约束式多轮修改（P1）：在保持载荷与目标安全系数的前提下改腿截面。
 
-例："腿细一点但承重不能降" —— 逐步减小腿截面，直到安全系数刚好压线。
+两个关键点，缺一个就会出笑话：
+
+1. 方向由指令决定，绝不写死。"腿粗一点"必须变粗，"腿细一点"才变细。
+2. 判据用**腿自身**的安全系数（轴压 + 欧拉屈曲），不能用全局 min——
+   桌/椅的座面板往往主导全局应力，用它做判据会让腿无论多细都"通过检查"。
 """
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
-from structgen.analysis.beam import analyze
+from structgen.analysis.beam import analyze, column_check
 from structgen.materials import get_material
-from structgen.schema import SpecModel
+from structgen.schema import LIMITS, ChairSpec, SpecModel, TableSpec
+
+Direction = Literal["thicker", "thinner", "auto"]
 
 
-def thin_legs(spec: SpecModel, target_ratio: float = 0.75, steps: int = 8) -> dict[str, Any]:
-    """把腿截面按 target_ratio 缩，找到仍满足安全系数的最小截面。"""
-    if not hasattr(spec, "leg_section_mm"):
-        return {"ok": False, "reason": "该结构没有腿截面参数"}
+def _leg_params(spec: SpecModel) -> tuple[int, float] | None:
+    """返回（腿数, 腿高 mm）；没有腿的结构返回 None。"""
+    if isinstance(spec, TableSpec):
+        return spec.leg_count, spec.height_mm
+    if isinstance(spec, ChairSpec):
+        return 4, spec.seat_height_mm
+    return None
 
+
+def _bounds(spec: SpecModel) -> tuple[float, float, str]:
+    """腿截面的可用区间：先取 schema 硬限，再用几何常识收窄上限。"""
+    lo, hi = LIMITS[spec.type]["leg_section_mm"]
+    cap_reason = ""
+    if isinstance(spec, TableSpec):
+        geometric = 0.28 * min(spec.span_mm, spec.depth_mm)
+        if geometric < hi:
+            hi, cap_reason = geometric, f"受跨距/进深限制，最粗只能到 {geometric:.1f} mm"
+    elif isinstance(spec, ChairSpec):
+        geometric = 0.28 * min(spec.seat_width_mm, spec.seat_depth_mm)
+        if geometric < hi:
+            hi, cap_reason = geometric, f"受座面尺寸限制，最粗只能到 {geometric:.1f} mm"
+    return lo, hi, cap_reason
+
+
+def leg_safety(spec: SpecModel, material, section_mm: float) -> dict[str, float]:
+    """**腿自身**的安全系数：轴压应力与屈曲两者取小。"""
+    params = _leg_params(spec)
+    if params is None:
+        raise ValueError("该结构没有腿截面参数")
+    count, height = params
+    load_n = spec.load_kg * 9.81
+    col = column_check(load_n / max(count, 1), height, section_mm, material.E_mpa)
+    stress_safety = material.sigma_allow_mpa / max(col["sigma_mpa"], 1e-9)
+    return {
+        "safety": min(stress_safety, col["buckling_safety"]),
+        "stress_safety": stress_safety,
+        "buckling_safety": col["buckling_safety"],
+        "sigma_mpa": col["sigma_mpa"],
+        "pcr_n": col["pcr_n"],
+    }
+
+
+def resize_legs(
+    spec: SpecModel,
+    direction: Direction,
+    amount: float = 0.25,
+    unit: Literal["ratio", "mm", "abs"] = "ratio",
+    steps: int = 8,
+) -> dict[str, Any]:
+    """按方向增减腿截面。
+
+    direction="thicker" 变粗（受几何上限约束）；
+    direction="thinner" 变细（受目标安全系数约束，细到刚好压线为止）。
+    unit="ratio" 按比例（0.25 = ±25%），"mm" 按增量，'abs' 直接给目标截面。
+    """
+    if _leg_params(spec) is None:
+        return {"ok": False, "reason": "该结构没有腿截面参数（桥/架暂不支持按腿微调）"}
+    if unit != "abs" and direction not in ("thicker", "thinner"):
+        return {"ok": False, "reason": f"未知方向：{direction}"}
+
+    material = get_material(spec.material.value)
     current = float(spec.leg_section_mm)
-    target = current * target_ratio
-    best = current
-    best_safety = 0.0
-    history: list[dict[str, float]] = []
-    mat = get_material(spec.material.value)
+    lo, hi, cap_reason = _bounds(spec)
+    target_safety = float(spec.safety_factor)
 
+    # 1) 先算目标截面
+    if unit == "abs":
+        raw_target = float(amount)
+        direction = "thicker" if raw_target >= current else "thinner"
+    elif unit == "mm":
+        sign = 1.0 if direction == "thicker" else -1.0
+        raw_target = current + sign * float(amount)
+    else:
+        factor = 1.0 + float(amount) if direction == "thicker" else 1.0 - float(amount)
+        raw_target = current * factor
+
+    target = min(max(raw_target, lo), hi)
+    clamped = abs(target - raw_target) > 1e-9
+
+    # 2) 朝目标逐步试探，全程用腿自身安全系数判据
+    before = leg_safety(spec, material, current)
+    history: list[dict[str, Any]] = []
+    best = current
+    best_info = before
     for i in range(1, steps + 1):
-        candidate = current - (current - target) * i / steps
-        data = spec.model_dump()
-        data["leg_section_mm"] = round(candidate, 1)
-        probe = type(spec).model_validate(data)
-        res = analyze(probe, mat, mass_g=0.0)
-        history.append({"leg_section_mm": candidate, "safety": res["safety_factor"]})
-        if res["safety_factor"] >= spec.safety_factor:
-            best = candidate
-            best_safety = res["safety_factor"]
+        candidate = round(current + (target - current) * i / steps, 1)
+        info = leg_safety(spec, material, candidate)
+        passed = info["safety"] >= target_safety
+        history.append(
+            {
+                "leg_section_mm": candidate,
+                "safety": round(info["safety"], 2),
+                "passed": passed,
+            }
+        )
+        if passed:
+            best, best_info = candidate, info
         else:
             break
 
     data = spec.model_dump()
     data["leg_section_mm"] = round(best, 1)
     updated = type(spec).model_validate(data)
+    overall = analyze(updated, material)
+
+    changed = abs(best - current) > 1e-9
+    pct = (best - current) / current * 100.0
+    if direction == "thicker":
+        note = (
+            f"腿 {current:g} → {best:g} mm（+{pct:.0f}%），载荷仍 {spec.load_kg:g} kg；"
+            f"腿部安全系数 {before['safety']:.1f} → {best_info['safety']:.1f}"
+        )
+        if not changed:
+            note = f"腿已经是当前允许的最粗截面（{current:g} mm），无法继续加粗"
+    else:
+        note = (
+            f"腿 {current:g} → {best:g} mm（{pct:.0f}%），载荷仍 {spec.load_kg:g} kg；"
+            f"腿部安全系数 {before['safety']:.1f} → {best_info['safety']:.1f}（目标 {target_safety:g}）"
+        )
+        if not changed:
+            note = f"腿已经到安全系数下限（{current:g} mm），再细就压线了"
+    if clamped and cap_reason:
+        note += f"；{cap_reason}"
+
     return {
         "ok": True,
+        "changed": changed,
+        "param": "leg_section_mm",
+        "direction": direction,
+        "unit": unit,
+        "amount": amount,
         "from_mm": current,
         "to_mm": best,
         "target_mm": target,
-        "safety_at_best": best_safety,
-        "target_safety": spec.safety_factor,
+        "clamped": clamped,
+        "cap_reason": cap_reason,
         "kept_load_kg": spec.load_kg,
+        "safety_at_best": best_info["safety"],
+        "safety_before": before["safety"],
+        "overall_safety_at_best": overall["safety_factor"],
+        "limiting_component": overall["limiting_component"],
+        "target_safety": target_safety,
         "history": history,
         "spec": updated.model_dump(),
-        "note": "载荷不变，牺牲的是截面而非承载能力；安全系数仍 ≥ 目标值",
+        "note": note,
     }
+
+
+def thin_legs(spec: SpecModel, target_ratio: float = 0.75, steps: int = 8) -> dict[str, Any]:
+    """兼容旧接口：等价于"变细到原截面的 target_ratio"。新代码请用 resize_legs。"""
+    return resize_legs(spec, "thinner", amount=1.0 - target_ratio, unit="ratio", steps=steps)

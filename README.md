@@ -8,7 +8,7 @@
 
 **别人生成的是模型，我们生成的是结构。**
 
-一句话（中文）→ 结构化参数 → 模板化 CadQuery 代码 → 沙箱执行出 STL → 网格校验（8 项，失败自动回灌重试）→ 梁-板力学近似 + 云图 → SIMP 2.5D 拓扑优化 → 浏览器里看模型、看云图、看参数，切换材质/导出 STL。
+一句话（中文）→ 结构化参数 → 模板化 CadQuery 代码 → 沙箱执行出 STL → 网格校验（8 项，失败自动回灌重试）→ 梁-板力学近似 + 云图 → SIMP 2.5D 拓扑优化 → 浏览器里看模型、看云图、看参数，切换材质/导出 STL。默认只在生成时跑秒级 2.5D；想要整件三维材料分布时，点界面上的「3D 整件」再启动后台 3D SIMP，不占用每次生成。
 
 ---
 
@@ -47,7 +47,7 @@ copy .env.example .env      # Windows
 python -m structgen run "做一张 1.2 米长、0.6 米深、承重 30 公斤、四条腿、极简风原木餐桌"
 ```
 
-产物在 `runs/<时间>-<提示词>/`：`model.stl` `model.step` `model.glb` `model_code.py` `params.json` `report.json` `trace.jsonl` `stress.png` `views.png` `optimize/density.png` `optimize/optimized_panel.stl`。
+产物在 `runs/<时间>-<提示词>/`：`model.stl` `model.step` `model.glb` `model_code.py` `params.json` `report.json` `trace.jsonl` `stress.png` `views.png` `optimize/density.png` `optimize/optimized_assembly.stl`（完整装配）`optimize/optimized_panel.stl`（SIMP 面板诊断件）。
 
 ### 开界面
 
@@ -106,15 +106,17 @@ configs/         默认配置、材料库、提示词版本
 | 报错回灌重试（≤3 轮） | ✅ 真实 LLM 已接，22 条评测一次成功率 100% | `trace.jsonl`、`report.retry` |
 | 力学近似 + 云图 | ✅ | `stress.png`，`docs/method.md` 误差声明 |
 | 手算对照 ≤15% | ✅（实测 0.00%） | `python -m structgen handcalc` |
-| SIMP 2.5D 优化 + 优化件网格 | ✅ 质量 −37.0%、挠度 +6.0%，导出水密 STL/GLB | `optimize/optimized_panel.stl` |
-| 22 条评测（LLM 模式 v4-flash，含优化） | ✅ match 100%、一次/三轮内 100%、平均减重 37.0%、p50 13.9s | `eval/report/summary.md` |
-| 界面同屏 | ✅ WoodFlow 三栏：对话 / 3D 视口 / 参数+代码 / 底部指标；模型库、受力示意、优化面板切换 | `web/` |
+| SIMP 2.5D 优化 + 完整装配 | ✅ 完整装配 13.01→8.83 kg（−32.1%）、面板本身 −37.0%、挠度 +6.0%；默认导出水密整件 STL/GLB，面板件保留诊断 | `optimize/optimized_assembly.stl`、`optimize/optimized_panel.stl` |
+| 按需整件 3D SIMP | ✅ 参数卡/模型条「3D 整件」触发；桌 50 mm 体素、24×12×14、约 100 s，椅 25 mm 体素并按四条腿位补齐竖向腿列，保留面板后与体素支撑并集 | `runs/<id>/optimize3d/optimized_3d.stl` |
+| 22 条评测（LLM 模式 v4-flash，含优化） | ✅ match 100%、一次/三轮内 100%、平均面板减重 37.0%、p50 13.9s | `eval/report/summary.md` |
+| 界面同屏 | ✅ WoodFlow 三栏：对话 / 3D 视口 / 参数+代码 / 底部指标；模型库、受力示意、原模型 ↔ 2.5D 整件切换 | `web/` |
 | P1 约束式微调（保持载荷） | ✅ 腿 40→30 mm，`report.modify` 可溯源 | `/api/modify`、界面「微调」 |
+| P1 参数卡直接编辑 | ✅ 数值/下拉项直接改，提交后另存新 run；`report.param_edit` 记录逐字段前后值 | `/api/runs/{id}/params`、右栏「编辑参数」 |
 | P1 材质与光照 | ✅ 原木 / 金属 / 树脂 + 阴影 | 工具条「外观」 |
 | P1 一键导出 STL | ✅ 当前视图（原模型或优化件） | 工具条「导出 STL」 |
 | 演示视频（3–5 分钟一镜到底） | ✅ 3:12 字幕版 | `docs/demo.mp4` |
 | 加分：3D 打印样件 | ⬜ 未打印；1:5 打印件已备好 | `docs/print-guide.md` |
-| 单测 | ✅ 43 条全绿（含 4 条 cadquery 几何） | `pytest` |
+| 单测 | ✅ **75 条全绿**（含 4 条 cadquery 几何、5 条 3D SIMP、2 条完整装配、4 条参数卡编辑） | `pytest` |
 
 **重要声明**：力学模型是工程近似，用于方案比较，不作为设计定案。详见 `docs/method.md`。
 
@@ -127,7 +129,8 @@ configs/         默认配置、材料库、提示词版本
 | 参数化建模 | cadquery（OCC 并集，水密） | trimesh + manifold3d 拼装 |
 | LLM | 任意 OpenAI 协议服务 | 规则解析（无 key 可完整跑） |
 | 力学 | 板 + 梁 + 屈曲解析 | 体素近似 → 仅云图 |
-| 优化 | SIMP 2D + 2.5D 挤出 | 启发式镂空（减重 ≥15%） |
+| 优化 | SIMP 2D + 2.5D 挤出（生成时） | 启发式镂空（减重 ≥15%） |
+| 整件 3D（按需） | 六面体 3D SIMP + 面板并集 | 不自动降级；超时/失败只回报，不影响已生成的 2.5D 结果 |
 
 ---
 

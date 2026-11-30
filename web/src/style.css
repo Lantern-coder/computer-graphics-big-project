@@ -439,7 +439,36 @@ svg polygon { fill: currentColor; stroke: none; }
 .param-name { font-size: 11px; line-height: 1.2; color: #8296b0; }
 .param-value { margin-top: 2px; font-size: 15px; line-height: 1.2; color: #eaf2ff; font-weight: 550; }
 .param-value small { font-size: 10.5px; color: #8296b0; font-weight: 400; margin-left: 4px; }
+.param-tag { font-size: 10px; color: #58d6b1; margin-left: 6px; padding: 1px 5px; border: 1px solid rgba(88, 214, 177, 0.35); border-radius: 5px; }
 .param-chevron { color: #526681; font-size: 16px; }
+
+.param-section-title { padding: 0 20px; margin: 0 0 2px; }
+.param-edit-btn {
+  padding: 3px 8px; border-radius: 6px; border: 1px solid rgba(45, 212, 191, 0.35);
+  background: rgba(45, 212, 191, 0.08); color: #7dd3c7; font-size: 10px;
+  text-transform: none; letter-spacing: 0; cursor: pointer;
+}
+.param-edit-btn:hover { background: rgba(45, 212, 191, 0.16); }
+.param-list.editing .param-row { padding-top: 7px; padding-bottom: 7px; background: rgba(8, 16, 30, 0.25); }
+.param-input {
+  width: 100%; min-width: 0; box-sizing: border-box; padding: 3px 7px;
+  border: 1px solid #29415f; border-radius: 5px; outline: none;
+  background: #0b1422; color: #eaf2ff; font: inherit; font-size: 14px; font-weight: 550;
+}
+.param-input:focus { border-color: rgba(45, 212, 191, 0.75); box-shadow: 0 0 0 2px rgba(45, 212, 191, 0.08); }
+.param-edit-actions {
+  margin: 9px 20px 0; padding: 9px 11px; border-radius: 8px;
+  border: 1px solid rgba(45, 212, 191, 0.15); background: rgba(45, 212, 191, 0.05);
+}
+.param-edit-actions p { margin: 0 0 7px; font-size: 10px; line-height: 1.5; color: #8da1bb; }
+.param-edit-actions > div { display: flex; justify-content: flex-end; gap: 7px; }
+.param-edit-actions button {
+  padding: 5px 10px; border-radius: 6px; border: 1px solid #29415f;
+  background: #111c2c; color: #a9bcd2; font-size: 10.5px; cursor: pointer;
+}
+.param-edit-actions button.primary { color: #062e28; border-color: #2dd4bf; background: #2dd4bf; }
+.param-edit-actions button:disabled { opacity: 0.55; cursor: default; }
+.param-edit-error { margin: 0 0 7px; padding: 6px 8px; border-radius: 5px; background: rgba(248, 113, 113, 0.1); color: #fca5a5; font-size: 10px; line-height: 1.45; }
 
 .panel-section { padding: 8px 20px 0; border-top: 1px solid rgba(29, 43, 68, 0.55); }
 .section-title { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 7px; font-size: 11px; color: #8da1bb; letter-spacing: 0.5px; text-transform: uppercase; }
@@ -456,6 +485,21 @@ svg polygon { fill: currentColor; stroke: none; }
 .modify-box .section-title { margin-bottom: 5px; color: #7dd3c7; }
 .modify-inst { font-size: 10.5px; color: #c3d3e6; line-height: 1.45; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .modify-line { margin-top: 4px; font-size: 10px; color: #7fbfb6; }
+
+.opt3d-section { margin-top: 10px; padding-bottom: 12px; }
+.opt3d-copy { margin: 0 0 8px; font-size: 10px; line-height: 1.55; color: #7e91aa; }
+.opt3d-btn {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  border: 1px solid rgba(94, 234, 212, 0.32); border-radius: 9px;
+  background: linear-gradient(135deg, rgba(45, 212, 191, 0.16), rgba(56, 189, 248, 0.1));
+  color: #d8fffa; padding: 9px 11px; font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.opt3d-btn small { color: #7dd3c7; font-size: 9.5px; font-weight: 400; }
+.opt3d-btn:hover:not(:disabled) { border-color: rgba(94, 234, 212, 0.7); background: linear-gradient(135deg, rgba(45, 212, 191, 0.24), rgba(56, 189, 248, 0.16)); }
+.opt3d-btn:disabled { opacity: 0.55; cursor: wait; }
+.opt3d-status { margin-top: 7px; font-size: 10px; line-height: 1.5; color: #8fa5bf; }
+.opt3d-status.warn { color: #fca5a5; }
+.opt3d-hint { margin-top: 5px; font-size: 9.5px; line-height: 1.45; color: #667b95; }
 
 .code-card .panel-head { padding-right: 14px; }
 .code-actions { display: flex; align-items: center; gap: 5px; }
@@ -595,8 +639,7 @@ svg polygon { fill: currentColor; stroke: none; }
   .inspector { grid-template-rows: minmax(0, 1.35fr) minmax(240px, 0.75fr); }
 }
 @media (max-height: 860px) {
-  .param-row:nth-child(5) { display: none; }
-  .modify-box { display: none; }
+  .modify-box:not(.param-edit-box) { display: none; }
   .example-card:nth-child(n + 3) { display: none; }
 }
 @media (max-width: 1080px) {

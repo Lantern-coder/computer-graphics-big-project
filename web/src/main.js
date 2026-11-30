@@ -112,9 +112,20 @@ scene.add(ground);
 let currentMesh = null;
 let currentRunId = null;
 let optimizedUrl = null;
+let optimized3dUrl = null;
+let optimized3dDensityUrl = null;
 let showingOptimized = false;
+let showing3d = false;
+// 用户手动切换模型视图的序号；3D 任务完成时据此判断是否还能自动跳到 3D
+let modelChoiceEpoch = 0;
+let opt3dJobId = null;
+let opt3dTimer = null;
 let lastReport = null;
 let lastParams = null;
+let paramEditing = false;
+let paramDraft = null;
+let paramEditBusy = false;
+let paramEditError = "";
 let currentView = "model";
 let wireframe = false;
 let currentTint = undefined;
@@ -297,6 +308,10 @@ function setPresetActive(name) {
   [...el.viewPresets.children].forEach((b) => b.classList.toggle("active", b.dataset.preset === name));
 }
 
+function cacheBust(url) {
+  return `${url}${url.includes("?") ? "&" : "?"}_=${Date.now()}`;
+}
+
 function loadStl(url, tint) {
   return new Promise((resolve, reject) => {
     new STLLoader().load(
@@ -397,7 +412,9 @@ async function callExamples() {
 
 const fmt = (v, digits = 2) => (typeof v === "number" ? v.toFixed(digits) : "—");
 const TYPE_LABELS = { table: "餐桌", chair: "座椅", bridge: "小桥", shelf: "置物架" };
-const MATERIAL_LABELS = { pine: "原木", metal: "金属", resin: "树脂" };
+const MATERIAL_LABELS = { pine: "原木", oak: "橡木", pla: "树脂", aluminum: "铝合金", metal: "金属", resin: "树脂" };
+// 外观预览键 → 结构材料键（决定是否提示"仅预览"）
+const PREVIEW_TO_STRUCT = { pine: "pine", metal: "aluminum", resin: "pla" };
 const CHECK_LABELS = {
   mesh_loadable: "网格可载入",
   watertight: "水密",
@@ -418,42 +435,65 @@ const ICONS = {
   bridge: '<svg viewBox="0 0 24 24"><path d="M3 17h18M5 17c0-6 4-9 7-9s7 3 7 9M9 17v-4M15 17v-4"/></svg>',
 };
 
+const PARAM_FIELDS = {
+  span_mm: { min: 600, max: 3000, step: 10 }, depth_mm: { min: 200, max: 1500, step: 10 },
+  height_mm: { min: 20, max: 2200, step: 10 }, seat_height_mm: { min: 250, max: 650, step: 5 },
+  seat_width_mm: { min: 250, max: 700, step: 5 }, seat_depth_mm: { min: 250, max: 700, step: 5 },
+  back_height_mm: { min: 200, max: 700, step: 5 }, width_mm: { min: 200, max: 1500, step: 10 },
+  levels: { min: 2, max: 6, step: 1 }, leg_count: { options: [4, 6] }, pier_count: { options: [2, 4] },
+  leg_section_mm: { min: 15, max: 120, step: 1 }, top_thickness_mm: { min: 8, max: 80, step: 1 },
+  seat_thickness_mm: { min: 8, max: 60, step: 1 }, board_thickness_mm: { min: 8, max: 50, step: 1 },
+  load_kg: { min: 1, max: 2000, step: 5 }, stretcher: { options: [true, false] },
+  truss: { options: [true, false] }, material: { options: ["pine", "oak", "pla", "aluminum"] },
+};
+
 function specRows(params) {
   const p = params || {};
+  const rows = [];
+  const push = (name, value, unit, icon, kind, field) => {
+    rows.push({ name, value, unit, icon, kind, field, rawValue: field ? p[field] : value, ...(PARAM_FIELDS[field] || {}) });
+  };
   if (p.type === "chair") {
-    return [
-      ["座宽", p.seat_width_mm, "mm"],
-      ["载荷", p.load_kg, "kg"],
-      ["材料", MATERIAL_LABELS[p.material] || p.material],
-      ["腿数", p.leg_count, "条"],
-      ["座厚", p.seat_thickness_mm, "mm"],
-    ];
+    push("座高", p.seat_height_mm, "mm", "ruler", null, "seat_height_mm");
+    push("座宽", p.seat_width_mm, "mm", "ruler", null, "seat_width_mm");
+    push("座深", p.seat_depth_mm, "mm", "ruler", null, "seat_depth_mm");
+    push("载荷", p.load_kg, "kg", "weight", null, "load_kg");
+    push("材料", MATERIAL_LABELS[p.material] || p.material, "", "leaf", "material", "material");
+    push("腿截面", p.leg_section_mm, "mm", "legs", "leg", "leg_section_mm");
+    push("座厚", p.seat_thickness_mm, "mm", "layers", null, "seat_thickness_mm");
+    push("靠背高", p.back_height_mm, "mm", "layers", null, "back_height_mm");
+  } else if (p.type === "bridge") {
+    push("跨度", p.span_mm, "mm", "ruler", null, "span_mm");
+    push("桥宽", p.width_mm, "mm", "ruler", null, "width_mm");
+    push("桥高", p.height_mm, "mm", "layers", null, "height_mm");
+    push("载荷", p.load_kg, "kg", "weight", null, "load_kg");
+    push("材料", MATERIAL_LABELS[p.material] || p.material, "", "leaf", "material", "material");
+    push("桥墩", p.pier_count, "个", "bridge", null, "pier_count");
+    push("桥面厚", p.top_thickness_mm, "mm", "layers", null, "top_thickness_mm");
+    push("侧桁架", p.truss ? "有" : "无", "", "layers", null, "truss");
+  } else if (p.type === "shelf") {
+    push("宽度", p.width_mm, "mm", "ruler", null, "width_mm");
+    push("进深", p.depth_mm, "mm", "ruler", null, "depth_mm");
+    push("高度", p.height_mm, "mm", "layers", null, "height_mm");
+    push("层数", p.levels, "层", "layers", null, "levels");
+    push("载荷", p.load_kg, "kg", "weight", null, "load_kg");
+    push("材料", MATERIAL_LABELS[p.material] || p.material, "", "leaf", "material", "material");
+    push("层板厚", p.board_thickness_mm, "mm", "layers", null, "board_thickness_mm");
+  } else if (p.type === "table") {
+    push("跨度", p.span_mm, "mm", "ruler", null, "span_mm");
+    push("进深", p.depth_mm, "mm", "ruler", null, "depth_mm");
+    push("桌高", p.height_mm, "mm", "layers", null, "height_mm");
+    push("载荷", p.load_kg, "kg", "weight", null, "load_kg");
+    push("材料", MATERIAL_LABELS[p.material] || p.material, "", "leaf", "material", "material");
+    push("腿数", p.leg_count, "条", "legs", null, "leg_count");
+    push("腿截面", p.leg_section_mm, "mm", "legs", "leg", "leg_section_mm");
+    push("板厚", p.top_thickness_mm, "mm", "layers", null, "top_thickness_mm");
+    push("横撑", p.stretcher ? "有" : "无", "", "layers", null, "stretcher");
   }
-  if (p.type === "bridge") {
-    return [
-      ["跨度", p.span_mm, "mm"],
-      ["载荷", p.load_kg, "kg"],
-      ["材料", MATERIAL_LABELS[p.material] || p.material],
-      ["桥墩", p.pier_count, "个"],
-      ["桥面厚", p.deck_thickness_mm, "mm"],
-    ];
+  if (currentMaterial && p.material && PREVIEW_TO_STRUCT[currentMaterial] !== p.material) {
+    rows.push({ name: "外观（仅预览）", value: MATERIALS[currentMaterial].label, unit: "未参与计算", icon: "leaf", kind: "preview" });
   }
-  if (p.type === "shelf") {
-    return [
-      ["宽度", p.width_mm, "mm"],
-      ["载荷", p.load_kg, "kg"],
-      ["材料", MATERIAL_LABELS[p.material] || p.material],
-      ["层数", p.levels, "层"],
-      ["层板厚", p.board_thickness_mm, "mm"],
-    ];
-  }
-  return [
-    ["跨度", p.span_mm, "mm"],
-    ["载荷", p.load_kg, "kg"],
-    ["材料", MATERIAL_LABELS[p.material] || p.material],
-    ["腿数", p.leg_count, "条"],
-    ["板厚", p.top_thickness_mm, "mm"],
-  ];
+  return rows;
 }
 
 function updateSubtitle() {
@@ -462,7 +502,8 @@ function updateSubtitle() {
   let text = tags.length
     ? tags.join(" · ")
     : `${p.load_kg ? `设计载荷 ${p.load_kg} kg · ` : ""}可校验 · 可优化`;
-  if (showingOptimized) text += " · 2.5D 优化面板";
+  if (showing3d) text += " · 3D 整件概念优化";
+  else if (showingOptimized) text += lastReport?.optimize?.optimized_assembly_stl ? " · 2.5D 完整优化装配" : " · 2.5D 优化面板";
   el.modelSubtitle.textContent = text;
 }
 
@@ -485,24 +526,39 @@ function updateLegend(report) {
 function renderMetrics(report) {
   const a = report.analysis || {};
   const o = report.optimize || {};
+  const o3 = report.optimize3d || {};
   const b = report.build || {};
-  const hasOpt = Boolean(o.optimized_stl) && o.mass_total_before_g != null;
-  const massBefore = hasOpt ? o.mass_total_before_g / 1000 : (b.mass_g || a.mass_g || 0) / 1000;
-  const massAfter = hasOpt ? o.mass_total_after_g / 1000 : null;
+  const has3d = showing3d && o3.mass_after_g != null;
+  const hasOpt = showingOptimized && Boolean(o.optimized_stl) && o.mass_total_before_g != null;
+  const massBefore = has3d
+    ? o3.mass_before_g / 1000
+    : hasOpt
+      ? o.mass_total_before_g / 1000
+      : (b.mass_g || a.mass_g || 0) / 1000;
+  const massAfter = has3d ? o3.mass_after_g / 1000 : hasOpt ? o.mass_total_after_g / 1000 : null;
   const totalS = report.timing_ms && report.timing_ms.total ? report.timing_ms.total / 1000 : null;
   const checks = (report.check && report.check.checks) || [];
   const allOk = checks.length > 0 && checks.every((c) => c.ok);
 
-  const massHtml = hasOpt
+  const massHtml = massAfter != null
     ? `${fmt(massBefore, 2)} <i class="arrow">→</i> ${fmt(massAfter, 2)}`
     : fmt(massBefore, 2);
-  const deflectionExtra = hasOpt
-    ? `<em class="${o.passes_deflection ? "good" : "warn"}">${o.deflection_change_pct >= 0 ? "+" : ""}${fmt(o.deflection_change_pct, 1)}%</em>`
-    : "";
+  const deflectionExtra = has3d
+    ? `<em class="warn">3D 体素估算</em>`
+    : hasOpt
+      ? `<em class="${o.passes_deflection ? "good" : "warn"}">${o.deflection_change_pct >= 0 ? "+" : ""}${fmt(o.deflection_change_pct, 1)}%</em>`
+      : "";
+  const change = has3d
+    ? o3.mass_change_pct
+    : hasOpt && o.mass_total_before_g > 0
+      ? (o.mass_total_after_g / o.mass_total_before_g - 1) * 100
+      : null;
   el.metrics.innerHTML = `
     <div class="metric"><span>质量</span><strong>${massHtml}</strong><small>kg</small></div>
     <div class="metric"><span>最大挠度</span><strong>${fmt(a.max_deflection_mm, 3)}</strong><small>mm</small>${deflectionExtra}</div>
-    <div class="metric"><span>减重</span><strong class="${hasOpt ? "good" : ""}">${hasOpt ? fmt(o.mass_reduction_pct, 1) : "—"}</strong><small>%</small></div>
+    <div class="metric"><span>${has3d ? "质量变化" : hasOpt ? "减重" : "优化"}</span><strong class="${change == null ? "" : change <= 0 ? "good" : "warn"}">${
+      change == null ? "—" : `${change > 0 ? "+" : ""}${fmt(change, 1)}`
+    }</strong><small>%</small></div>
     <div class="metric"><span>安全系数</span><strong class="${a.passes ? "good" : "warn"}">${fmt(a.safety_factor, 1)}</strong><small>/ ${fmt(a.target_safety, 1)}</small></div>
     <div class="metric"><span>耗时</span><strong>${totalS == null ? "—" : fmt(totalS, 1)}</strong><small>s</small></div>
   `;
@@ -511,10 +567,12 @@ function renderMetrics(report) {
   if (checks.length && !allOk) {
     el.processPill.textContent = "校验未通过";
     el.processPill.classList.add("bad");
+  } else if (has3d) {
+    el.processPill.textContent = "3D 材料分布已生成";
   } else if (hasOpt) {
-    el.processPill.textContent = "结构优化完成";
+    el.processPill.textContent = o.optimized_assembly_stl ? "2.5D 完整装配已生成" : "2.5D 面板已生成";
   } else {
-    el.processPill.textContent = "已生成 · 未优化";
+    el.processPill.textContent = o.optimized_stl || o3.mass_after_g ? "已生成 · 原模型" : "已生成 · 未优化";
     el.processPill.classList.add("neutral");
   }
   updateLegend(report);
@@ -528,16 +586,20 @@ function renderModelBar() {
   }
   el.modelbar.classList.remove("hidden");
   updateSubtitle();
-  const beforeBtn = `<button data-model="before" class="${showingOptimized ? "" : "active"}">原模型</button>`;
-  const afterBtn = optimizedUrl
-    ? `<button data-model="after" title="2.5D 拓扑优化面板" class="${showingOptimized ? "active" : ""}">优化面板</button>`
+  const beforeBtn = `<button data-model="before" class="${!showingOptimized && !showing3d ? "active" : ""}">原模型</button>`;
+  const after2dBtn = optimizedUrl
+    ? `<button data-model="after2d" title="${lastReport?.optimize?.optimized_assembly_stl ? "优化面板与原支撑组成的完整装配件" : "旧记录：仅 2.5D 优化面板"}" class="${showingOptimized ? "active" : ""}">${lastReport?.optimize?.optimized_assembly_stl ? "2.5D 整件" : "2.5D 面板"}</button>`
     : "";
-  const toggle = beforeBtn + afterBtn;
+  const canRun3d = lastReport && (lastReport.status === "ok" || !lastReport.status);
+  const after3dBtn = canRun3d
+    ? `<button data-model="after3d" title="${optimized3dUrl ? "3D 整件概念优化" : "按需计算 3D 整件概念优化"}" class="${showing3d ? "active" : ""}" ${opt3dJobId ? "disabled" : ""}>${opt3dJobId ? "3D 计算中" : "3D 整件"}</button>`
+    : "";
+  const toggle = beforeBtn + after2dBtn + after3dBtn;
   const mats = Object.entries(MATERIALS)
     .map(([key, m]) => `<button data-material="${key}" class="${currentMaterial === key ? "active" : ""}">${m.label}</button>`)
     .join("");
-  el.densityBtn.disabled = !optimizedUrl;
-  el.densityBtn.title = optimizedUrl ? "SIMP 材料分布" : "当前结果没有优化密度场";
+  el.densityBtn.disabled = !(optimizedUrl || optimized3dUrl);
+  el.densityBtn.title = optimized3dUrl ? "3D SIMP 密度投影" : optimizedUrl ? "2.5D SIMP 材料分布" : "当前结果没有优化密度场";
   el.modelbar.innerHTML = `
     ${toggle}
     <span class="divider"></span>
@@ -559,25 +621,30 @@ function downloadStl() {
     toast("先生成一条结构，再导出 STL");
     return;
   }
-  const optimized = showingOptimized && optimizedUrl;
-  const url = optimized ? optimizedUrl : `/runs/${currentRunId}/model.stl`;
-  const name = optimized ? "optimized_panel.stl" : "model.stl";
+  const use3d = showing3d && optimized3dUrl;
+  const optimized = !use3d && showingOptimized && optimizedUrl;
+  const url = use3d ? optimized3dUrl : optimized ? optimizedUrl : `/runs/${currentRunId}/model.stl`;
+  const isAssembly = optimized && lastReport?.optimize?.optimized_assembly_stl;
+  const name = use3d ? "optimized_3d.stl" : isAssembly ? "optimized_assembly.stl" : optimized ? "optimized_panel.stl" : "model.stl";
   const a = document.createElement("a");
   a.href = url;
   a.download = name;
   document.body.appendChild(a);
   a.click();
   a.remove();
-  step(`已导出 ${name}（${optimized ? "优化件" : "原模型"}）`);
+  step(`已导出 ${name}（${use3d ? "3D 整件概念模型" : isAssembly ? "2.5D 完整优化装配" : optimized ? "2.5D 优化面板" : "原模型"}）`);
 }
 
 el.modelbar.addEventListener("click", async (e) => {
   const matBtn = e.target.closest("button[data-material]");
   if (matBtn) {
-    currentMaterial = matBtn.dataset.material;
+    const key = matBtn.dataset.material;
+    if (key === currentMaterial) return;
+    currentMaterial = key;
     refreshMaterial();
     renderModelBar();
-    step(`外观切换为「${MATERIALS[currentMaterial].label}」（只改观感，力学仍按参数里的材料计算）`);
+    renderPanel({ report: lastReport, params: lastParams });
+    step(`外观预览：${MATERIALS[key].label}（仅观感，未参与计算；要真换材料请在微调框输入「换成${MATERIALS[key].label}」）`);
     return;
   }
   if (e.target.closest("button[data-export]")) {
@@ -587,22 +654,73 @@ el.modelbar.addEventListener("click", async (e) => {
   const btn = e.target.closest("button[data-model]");
   if (!btn || !currentRunId) return;
   const which = btn.dataset.model;
-  showingOptimized = which === "after";
+  if (which === "after3d" && !optimized3dUrl) {
+    await start3d();
+    return;
+  }
+  const prevShowingOptimized = showingOptimized;
+  const prevShowing3d = showing3d;
+  modelChoiceEpoch += 1;
+  showingOptimized = which === "after2d";
+  showing3d = which === "after3d";
   switchView("model");
-  if (showingOptimized && optimizedUrl) {
-    await loadStl(optimizedUrl, 0x86b7ff);
-  } else {
-    await loadStl(`/runs/${currentRunId}/model.stl`);
+  try {
+    if (showing3d && optimized3dUrl) {
+      await loadStl(cacheBust(optimized3dUrl), 0x5eead4);
+    } else if (showingOptimized && optimizedUrl) {
+      await loadStl(cacheBust(optimizedUrl), 0x86b7ff);
+    } else {
+      await loadStl(cacheBust(`/runs/${currentRunId}/model.stl`));
+    }
+  } catch (err) {
+    showingOptimized = prevShowingOptimized;
+    showing3d = prevShowing3d;
+    renderModelBar();
+    renderMetrics(lastReport);
+    toast(`模型切换失败：${err.message || "未知错误"}`);
+    return;
   }
   renderModelBar();
+  renderMetrics(lastReport);
 });
+
+function renderParamControl(row) {
+  const disabled = paramEditBusy ? "disabled" : "";
+  const value = row.rawValue ?? "";
+  if (row.options) {
+    const options = row.options.map((option) => {
+      const label = row.field === "material"
+        ? MATERIAL_LABELS[option] || option
+        : typeof option === "boolean"
+          ? option ? "有" : "无"
+          : option;
+      return `<option value="${option}" ${String(option) === String(value) ? "selected" : ""}>${label}</option>`;
+    }).join("");
+    return `<select class="param-input" data-param-field="${row.field}" ${disabled}>${options}</select>`;
+  }
+  return `<input class="param-input" data-param-field="${row.field}" type="number" value="${escapeHtml(String(value))}" min="${row.min ?? ""}" max="${row.max ?? ""}" step="${row.step ?? "any"}" ${disabled} />`;
+}
 
 function renderPanel(data) {
   const rep = data.report || {};
-  const params = data.params || {};
+  const params = paramEditing && paramDraft ? paramDraft : data.params || {};
   const check = rep.check || {};
   const rows = specRows(params);
-  const icons = ["ruler", "weight", "leaf", "legs", "layers"];
+  const modify = rep.modify || {};
+  const o3 = rep.optimize3d || {};
+  const o3done = o3.status === "done" && o3.mass_after_g != null;
+  const o3running = Boolean(opt3dJobId);
+  const canRun3d = Boolean(currentRunId) && (rep.status === "ok" || !rep.status);
+  const o3button = o3running ? "3D 计算中…" : o3done ? "重新计算 3D" : "生成 3D 整件优化";
+  const o3meta = o3done
+    ? `网格 ${(o3.grid || []).join("×")} · ${fmt(o3.mass_before_g / 1000, 2)} → ${fmt(o3.mass_after_g / 1000, 2)} kg（${
+        o3.mass_change_pct > 0 ? "+" : ""
+      }${fmt(o3.mass_change_pct, 1)}%）`
+    : o3.status === "error"
+      ? `失败：${escapeHtml(o3.error || "未知错误")}`
+      : o3running
+        ? "后台计算中，先不用等生成接口"
+        : "默认不跑 3D；点按钮才计算，粗网格约 1–2 分钟";
   const checks = (check.checks || [])
     .map(
       (c) =>
@@ -611,20 +729,48 @@ function renderPanel(data) {
     .join("");
 
   el.panel.innerHTML = `
-    <div class="param-list">
+    <div class="section-title param-section-title"><span>结构参数</span>${
+      currentRunId && !paramEditing ? '<button class="param-edit-btn" data-edit-params>编辑参数</button>' : ""
+    }</div>
+    <div class="param-list ${paramEditing ? "editing" : ""}">
       ${rows
-        .map(
-          ([name, value, unit], i) => `
+        .map((row) => {
+          let value = row.value ?? "—";
+          let unit = row.unit || "";
+          let tag = "";
+          if (row.kind === "leg" && modify.param === "leg_section_mm" && modify.from_mm != null) {
+            value = `${modify.from_mm} → ${modify.to_mm}`;
+            unit = "mm";
+            tag = `<small class="param-tag">已微调</small>`;
+          }
+          if (row.kind === "material" && modify.param === "material" && modify.from_material) {
+            value = `${MATERIAL_LABELS[modify.from_material] || modify.from_material} → ${
+              MATERIAL_LABELS[modify.to_material] || modify.to_material
+            }`;
+            unit = "";
+            tag = `<small class="param-tag">已重算</small>`;
+          }
+          const valueHtml = paramEditing && row.field
+            ? `${renderParamControl(row)}${unit ? `<small>${unit}</small>` : ""}`
+            : `${escapeHtml(String(value))}${unit ? `<small>${unit}</small>` : ""}${tag}`;
+          return `
         <div class="param-row">
-          <span class="param-icon">${ICONS[icons[i]] || ICONS.ruler}</span>
+          <span class="param-icon">${ICONS[row.icon] || ICONS.ruler}</span>
           <div>
-            <div class="param-name">${name}</div>
-            <div class="param-value">${value ?? "—"}${unit ? `<small>${unit}</small>` : ""}</div>
+            <div class="param-name">${row.name}</div>
+            <div class="param-value">${valueHtml}</div>
           </div>
-        </div>`,
-        )
+        </div>`;
+        })
         .join("")}
     </div>
+
+    ${paramEditing ? `
+      <div class="param-edit-actions">
+        <p>修改后另存为新 run，原记录保留。未改动载荷时沿用原承重约束。</p>
+        ${paramEditError ? `<div class="param-edit-error">${escapeHtml(paramEditError)}</div>` : ""}
+        <div><button data-cancel-params ${paramEditBusy ? "disabled" : ""}>取消</button><button class="primary" data-apply-params ${paramEditBusy ? "disabled" : ""}>${paramEditBusy ? "重算中…" : "应用并重算"}</button></div>
+      </div>` : ""}
 
     <div class="panel-section">
       <div class="section-title"><span>校验结果</span><small>${(check.checks || []).filter((c) => c.ok).length}/${(check.checks || []).length} 通过</small></div>
@@ -632,11 +778,45 @@ function renderPanel(data) {
     </div>
 
     ${
+      rep.param_edit
+        ? `<div class="modify-box param-edit-box">
+             <div class="section-title"><span>参数卡编辑</span><small>${escapeHtml(rep.param_edit.base_run_id || "")}</small></div>
+             <div class="modify-inst">${Object.entries(rep.param_edit.changes || {})
+               .map(([key, change]) => `${escapeHtml(key)}：${escapeHtml(String(change.from ?? "—"))} → ${escapeHtml(String(change.to ?? "—"))}`)
+               .join(" · ") || "参数已重算"}</div>
+             <div class="modify-line">另存为新 run，原记录保留${
+               rep.param_edit.kept_load_kg != null ? ` · 载荷保持 ${rep.param_edit.kept_load_kg} kg` : ""
+             }</div>
+           </div>`
+        : ""
+    }
+
+    ${
       rep.modify
         ? `<div class="modify-box">
              <div class="section-title"><span>微调溯源</span><small>${escapeHtml(rep.modify.base_run_id || "")}</small></div>
              <div class="modify-inst">${escapeHtml(rep.modify.instruction || "—")}</div>
-             <div class="modify-line">腿截面 ${rep.modify.from_mm} → ${rep.modify.to_mm} mm · 载荷保持 ${rep.modify.kept_load_kg} kg</div>
+             <div class="modify-line">${
+               rep.modify.param === "material"
+                 ? `材料 ${MATERIAL_LABELS[rep.modify.from_material] || rep.modify.from_material} → ${
+                     MATERIAL_LABELS[rep.modify.to_material] || rep.modify.to_material
+                   } · 载荷保持 ${rep.modify.kept_load_kg} kg`
+                 : `腿截面${rep.modify.direction === "thicker" ? "加粗" : "变细"} ${rep.modify.from_mm} → ${
+                     rep.modify.to_mm
+                   } mm · 载荷保持 ${rep.modify.kept_load_kg} kg`
+             }</div>
+           </div>`
+        : ""
+    }
+
+    ${
+      currentRunId && rep.status !== "clarify" && rep.status !== "reject"
+        ? `<div class="panel-section opt3d-section">
+             <div class="section-title"><span>整件 3D 优化</span><small>按需 · 不占用生成</small></div>
+             <p class="opt3d-copy">2.5D 只优化桌面/座面；3D 保留面板，优化下面的支撑结构。体素结果仅作概念材料分布。</p>
+             <button class="opt3d-btn" data-opt3d ${!canRun3d || o3running ? "disabled" : ""}>${o3button}<small>粗网格 · 约 1–2 分钟</small></button>
+             <div class="opt3d-status" id="opt3dStatus">${o3meta}</div>
+             ${o3done ? `<div class="opt3d-hint">${escapeHtml(o3.note || "3D 体素未平滑，质量按体素体积估算，不等同于可制造最终家具。")}</div>` : ""}
            </div>`
         : ""
     }
@@ -654,6 +834,254 @@ async function loadCode(runId) {
   }
 }
 
+function set3dStatus(text, warn = false) {
+  const box = document.getElementById("opt3dStatus");
+  if (box) {
+    box.textContent = text;
+    box.classList.toggle("warn", warn);
+  }
+}
+
+function abandon3dPolling() {
+  window.clearInterval(opt3dTimer);
+  opt3dTimer = null;
+  opt3dJobId = null;
+}
+
+async function apply3dResult(result, runId = currentRunId, autoSwitch = true) {
+  if (!runId || runId !== currentRunId || !result) return;
+  lastReport = lastReport || {};
+  lastReport.optimize3d = result;
+  optimized3dUrl = `/runs/${runId}/optimize3d/optimized_3d.stl`;
+  optimized3dDensityUrl = `/runs/${runId}/optimize3d/density_3d.png`;
+  if (autoSwitch) {
+    showing3d = true;
+    showingOptimized = false;
+  }
+  renderModelBar();
+  renderMetrics(lastReport);
+  renderPanel({ report: lastReport, params: lastParams });
+  el.panel.dataset.runId = currentRunId;
+  const grid = (result.grid || []).join("×");
+  if (!autoSwitch) {
+    set3dStatus("3D 已生成；当前视图保持不变，点「3D 整件」查看");
+    step(
+      `3D 整件优化：${grid} 体素 · 质量 ${fmt(result.mass_before_g / 1000, 2)} → ${fmt(
+        result.mass_after_g / 1000,
+        2,
+      )} kg（${result.mass_change_pct > 0 ? "+" : ""}${fmt(result.mass_change_pct, 1)}%）· ${fmt(
+        result.solve_elapsed_s,
+        0,
+      )} s（保留当前视图）`,
+    );
+    return;
+  }
+  await loadStl(cacheBust(optimized3dUrl), 0x5eead4);
+  switchView("model");
+  setNav("optimize");
+  step(
+    `3D 整件优化：${grid} 体素 · 质量 ${fmt(result.mass_before_g / 1000, 2)} → ${fmt(
+      result.mass_after_g / 1000,
+      2,
+    )} kg（${result.mass_change_pct > 0 ? "+" : ""}${fmt(result.mass_change_pct, 1)}%）· ${fmt(
+      result.solve_elapsed_s,
+      0,
+    )} s`,
+  );
+}
+
+function poll3d(jobId, runId = currentRunId, choiceEpoch = modelChoiceEpoch) {
+  window.clearInterval(opt3dTimer);
+  opt3dTimer = window.setInterval(async () => {
+    if (currentRunId !== runId) {
+      window.clearInterval(opt3dTimer);
+      opt3dTimer = null;
+      opt3dJobId = null;
+      return;
+    }
+    try {
+      const r = await fetch(`/api/optimize3d/${encodeURIComponent(jobId)}`);
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.detail || `HTTP ${r.status}`);
+      if (currentRunId !== runId) {
+        window.clearInterval(opt3dTimer);
+        opt3dTimer = null;
+        opt3dJobId = null;
+        return;
+      }
+      if (d.status === "done") {
+        window.clearInterval(opt3dTimer);
+        opt3dTimer = null;
+        opt3dJobId = null;
+        await apply3dResult(d.result, runId, modelChoiceEpoch === choiceEpoch);
+      } else if (d.status === "error") {
+        window.clearInterval(opt3dTimer);
+        opt3dTimer = null;
+        opt3dJobId = null;
+        renderModelBar();
+        renderPanel({ report: lastReport, params: lastParams });
+        set3dStatus(`3D 计算失败：${d.error || "未知错误"}`, true);
+      } else {
+        const p = d.progress || {};
+        set3dStatus(
+          `3D 后台计算：${p.iter || 0}/${p.maxiter || "—"} 次迭代 · 柔度 ${fmt(p.compliance, 3)} · ${fmt(
+            p.elapsed_s,
+            0,
+          )} s`,
+        );
+      }
+    } catch (err) {
+      window.clearInterval(opt3dTimer);
+      opt3dTimer = null;
+      opt3dJobId = null;
+      renderModelBar();
+      renderPanel({ report: lastReport, params: lastParams });
+      set3dStatus(`3D 状态查询失败：${err.message}`, true);
+    }
+  }, 1500);
+}
+
+async function start3d() {
+  if (!currentRunId) {
+    toast("先生成一条结构，再跑整件 3D 优化");
+    return;
+  }
+  if (opt3dJobId) return;
+  const runId = currentRunId;
+  const choiceEpoch = modelChoiceEpoch;
+  const btn = document.querySelector("[data-opt3d]");
+  if (btn) btn.disabled = true;
+  set3dStatus("正在提交后台任务…");
+  try {
+    const r = await fetch(`/api/runs/${encodeURIComponent(runId)}/optimize3d`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || `HTTP ${r.status}`);
+    if (currentRunId !== runId) return;
+    if (d.status === "done" && d.result) {
+      await apply3dResult(d.result, runId, modelChoiceEpoch === choiceEpoch);
+      return;
+    }
+    opt3dJobId = d.job_id;
+    renderPanel({ report: lastReport, params: lastParams });
+    renderModelBar();
+    set3dStatus("已排队，等待 3D 求解…");
+    poll3d(d.job_id, runId, choiceEpoch);
+  } catch (err) {
+    if (currentRunId !== runId) return;
+    opt3dJobId = null;
+    if (btn) btn.disabled = false;
+    renderModelBar();
+    renderPanel({ report: lastReport, params: lastParams });
+    set3dStatus(`3D 启动失败：${err.message}`, true);
+  }
+}
+
+function paramErrorText(detail) {
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) {
+    return detail.map((item) => item.msg || item.message || JSON.stringify(item)).join("；");
+  }
+  if (detail && Array.isArray(detail.errors)) {
+    return `${detail.message || "参数校验失败"}：${detail.errors
+      .map((item) => `${item.path || "参数"} ${item.expected || ""}`.trim())
+      .join("；")}`;
+  }
+  return detail ? JSON.stringify(detail) : "未知错误";
+}
+
+function startParamEdit() {
+  if (!currentRunId || !lastParams) {
+    toast("当前没有可编辑的参数");
+    return;
+  }
+  paramEditing = true;
+  paramDraft = JSON.parse(JSON.stringify(lastParams));
+  paramEditError = "";
+  paramEditBusy = false;
+  renderPanel({ report: lastReport, params: lastParams });
+}
+
+function updateParamDraft(input) {
+  const field = input.dataset.paramField;
+  if (!field || !paramDraft) return;
+  let value = input.value;
+  if (input.tagName === "SELECT") {
+    if (field === "stretcher" || field === "truss") value = value === "true";
+    else if (field === "leg_count" || field === "pier_count" || field === "levels") value = parseInt(value, 10);
+  } else {
+    value = value === "" ? null : Number(value);
+    if (field === "leg_count" || field === "pier_count" || field === "levels") value = parseInt(value, 10);
+  }
+  paramDraft[field] = value;
+}
+
+function cancelParamEdit() {
+  paramEditing = false;
+  paramDraft = null;
+  paramEditError = "";
+  paramEditBusy = false;
+  renderPanel({ report: lastReport, params: lastParams });
+}
+
+async function applyParamEdit() {
+  if (!paramDraft || paramEditBusy || !currentRunId) return;
+  const baseRunId = currentRunId;
+  paramEditBusy = true;
+  paramEditError = "";
+  renderPanel({ report: lastReport, params: lastParams });
+  try {
+    const res = await fetch(`/api/runs/${encodeURIComponent(baseRunId)}/params`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ params: paramDraft, optimize: el.optimize.checked }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(paramErrorText(data.detail));
+    paramEditing = false;
+    paramDraft = null;
+    paramEditBusy = false;
+    await renderRun(data);
+    const changes = Object.keys((data.report && data.report.param_edit && data.report.param_edit.changes) || {});
+    bubble(
+      `参数卡编辑已重算：${changes.length} 项变更，已另存为新记录（原记录保留）。`,
+      "bot summary",
+    );
+    step(`参数卡编辑：${changes.join("、") || "参数已更新"}`);
+  } catch (err) {
+    paramEditBusy = false;
+    paramEditError = err.message || "参数重算失败";
+    renderPanel({ report: lastReport, params: lastParams });
+  }
+}
+
+el.panel.addEventListener("click", async (e) => {
+  if (e.target.closest("[data-edit-params]")) {
+    startParamEdit();
+    return;
+  }
+  if (e.target.closest("[data-cancel-params]")) {
+    cancelParamEdit();
+    return;
+  }
+  if (e.target.closest("[data-apply-params]")) {
+    await applyParamEdit();
+    return;
+  }
+  if (e.target.closest("[data-opt3d]")) start3d();
+});
+el.panel.addEventListener("input", (e) => {
+  const input = e.target.closest("[data-param-field]");
+  if (input) updateParamDraft(input);
+});
+el.panel.addEventListener("change", (e) => {
+  const input = e.target.closest("[data-param-field]");
+  if (input) updateParamDraft(input);
+});
+
 function switchView(view) {
   currentView = view;
   el.overlay.classList.toggle("hidden", view !== "density");
@@ -669,15 +1097,16 @@ function showTab(view, runId) {
     toast("先生成一条结构，再切云图/材料分布");
     return;
   }
-  if (view === "density" && !optimizedUrl) {
-    toast("当前结果没有优化密度场，生成时勾选「拓扑优化」");
+  if (view === "density" && !optimizedUrl && !optimized3dUrl) {
+    toast("当前结果没有优化密度场，生成时勾选「拓扑优化」或先跑 3D 整件优化");
     return;
   }
   switchView(view);
   if (view === "stress") {
     updateLegend(lastReport);
   } else if (view === "density") {
-    el.overlay.innerHTML = `<img src="/runs/${runId}/optimize/density.png" alt="材料分布" />`;
+    const img = showing3d && optimized3dDensityUrl ? optimized3dDensityUrl : `/runs/${runId}/optimize/density.png`;
+    el.overlay.innerHTML = `<img src="${img}" alt="材料分布" />`;
   }
 }
 
@@ -702,11 +1131,24 @@ function summaryBubble(data, seconds) {
 }
 
 async function renderRun(data) {
+  abandon3dPolling();
   currentRunId = data.run_id;
   lastReport = data.report || {};
+  paramEditing = false;
+  paramDraft = null;
+  paramEditError = "";
+  paramEditBusy = false;
   showingOptimized = false;
+  showing3d = false;
   const opt = lastReport.optimize || {};
-  optimizedUrl = opt.optimized_stl ? `/runs/${data.run_id}/optimize/optimized_panel.stl` : null;
+  const opt3d = lastReport.optimize3d || {};
+  optimizedUrl = opt.optimized_assembly_stl
+    ? `/runs/${data.run_id}/optimize/optimized_assembly.stl`
+    : opt.optimized_stl
+      ? `/runs/${data.run_id}/optimize/optimized_panel.stl`
+      : null;
+  optimized3dUrl = opt3d.status === "done" && opt3d.optimized_stl ? `/runs/${data.run_id}/optimize3d/optimized_3d.stl` : null;
+  optimized3dDensityUrl = optimized3dUrl ? `/runs/${data.run_id}/optimize3d/density_3d.png` : null;
   renderHeading(data);
   renderModelBar();
   await loadStl(`/runs/${data.run_id}/model.stl`);
@@ -725,7 +1167,17 @@ el.form.addEventListener("submit", async (e) => {
   bubble(prompt, "user");
   el.send.disabled = true;
   optimizedUrl = null;
+  optimized3dUrl = null;
+  optimized3dDensityUrl = null;
   showingOptimized = false;
+  showing3d = false;
+  paramEditing = false;
+  paramDraft = null;
+  paramEditError = "";
+  paramEditBusy = false;
+  opt3dJobId = null;
+  window.clearInterval(opt3dTimer);
+  opt3dTimer = null;
   renderModelBar();
   const pending = step("解析 → 建模 → 校验 → 力学 → 优化 …");
 
@@ -802,10 +1254,19 @@ el.modifier.addEventListener("submit", async (e) => {
     }
     await renderRun(data);
     const plan = data.modify_plan || {};
-    if (plan.from_mm) {
+    if (plan.param === "material" && plan.to_material) {
       bubble(
-        `微调完成：腿 ${plan.from_mm} → ${plan.to_mm} mm，载荷仍 ${plan.kept_load_kg} kg，` +
-          `安全系数 ${Number(plan.safety_at_best).toFixed(1)}（目标 ${plan.target_safety ?? "—"}）。`,
+        `微调完成：材料 ${MATERIAL_LABELS[plan.from_material] || plan.from_material} → ` +
+          `${MATERIAL_LABELS[plan.to_material] || plan.to_material}，` +
+          `质量与安全系数已按新材料重算。`,
+        "bot summary",
+      );
+    } else if (plan.from_mm) {
+      const dirLabel = plan.direction === "thicker" ? "加粗" : "变细";
+      bubble(
+        `微调完成（${dirLabel}）：腿 ${plan.from_mm} → ${plan.to_mm} mm，载荷仍 ${plan.kept_load_kg} kg，` +
+          `腿部安全系数 ${Number(plan.safety_at_best).toFixed(1)}（目标 ${plan.target_safety ?? "—"}）。` +
+          (plan.cap_reason ? `（${plan.cap_reason}）` : ""),
         "bot summary",
       );
     } else {
@@ -822,6 +1283,11 @@ el.modifier.addEventListener("submit", async (e) => {
 
 /* ---------------- 历史结果 / 模型库 ---------------- */
 async function loadExisting(runId) {
+  abandon3dPolling();
+  paramEditing = false;
+  paramDraft = null;
+  paramEditError = "";
+  paramEditBusy = false;
   const [report, params] = await Promise.all([
     fetch(`/api/runs/${encodeURIComponent(runId)}`).then((x) => {
       if (!x.ok) throw new Error(`HTTP ${x.status}`);
@@ -841,7 +1307,10 @@ async function loadExisting(runId) {
     }
     currentRunId = null;
     optimizedUrl = null;
+    optimized3dUrl = null;
+    optimized3dDensityUrl = null;
     showingOptimized = false;
+    showing3d = false;
     el.modelbar.classList.add("hidden");
     el.modelbar.innerHTML = "";
     el.panel.innerHTML = '<div class="empty-state">这条记录没有可载入的模型。</div>';
@@ -856,14 +1325,22 @@ async function loadExisting(runId) {
     return;
   }
   const opt = report.optimize || {};
-  optimizedUrl = opt.optimized_stl ? `/runs/${runId}/optimize/optimized_panel.stl` : null;
+  const opt3d = report.optimize3d || {};
+  optimizedUrl = opt.optimized_assembly_stl
+    ? `/runs/${runId}/optimize/optimized_assembly.stl`
+    : opt.optimized_stl
+      ? `/runs/${runId}/optimize/optimized_panel.stl`
+      : null;
+  optimized3dUrl = opt3d.status === "done" && opt3d.optimized_stl ? `/runs/${runId}/optimize3d/optimized_3d.stl` : null;
+  optimized3dDensityUrl = optimized3dUrl ? `/runs/${runId}/optimize3d/density_3d.png` : null;
   const qs = new URLSearchParams(window.location.search);
   const mat = qs.get("material");
   if (mat && MATERIALS[mat]) currentMaterial = mat;
-  showingOptimized = qs.get("view") === "opt" && !!optimizedUrl;
+  showing3d = qs.get("view") === "opt3d" && !!optimized3dUrl;
+  showingOptimized = !showing3d && qs.get("view") === "opt" && !!optimizedUrl;
   renderHeading({ params, report });
   renderModelBar();
-  await loadStl(showingOptimized ? optimizedUrl : `/runs/${runId}/model.stl`, showingOptimized ? 0x86b7ff : undefined);
+  await loadStl(showing3d ? optimized3dUrl : showingOptimized ? optimizedUrl : `/runs/${runId}/model.stl`, showing3d ? 0x5eead4 : showingOptimized ? 0x86b7ff : undefined);
   renderMetrics(report);
   renderPanel({ report, params, params_human: report.params_human || "" });
   el.panel.dataset.runId = runId;
@@ -906,9 +1383,9 @@ async function openLibrary() {
           <span class="lib-icon">${ICONS.ruler}</span>
           <span class="lib-main">
             <span class="lib-title">${escapeHtml(it.prompt || it.run_id)}</span>
-            <span class="lib-meta">${type} · ${it.load_kg ?? "—"} kg · ${it.mass_kg || "—"} kg${it.has_optimize ? ` · 减重 ${fmt(it.mass_reduction_pct, 0)}%` : ""} · ${when}</span>
+            <span class="lib-meta">${type} · ${it.load_kg ?? "—"} kg · ${it.mass_kg || "—"} kg${it.has_optimize ? ` · 减重 ${fmt(it.mass_reduction_pct, 0)}%` : ""}${it.has_optimize3d ? " · 3D 已算" : ""} · ${when}</span>
           </span>
-          <span class="lib-badge">${it.has_optimize ? "已优化" : "原模型"}</span>
+          <span class="lib-badge">${it.has_optimize3d ? "3D" : it.has_optimize ? "已优化" : "原模型"}</span>
         </button>`;
       })
       .join("");
@@ -984,15 +1461,18 @@ el.mainnav.addEventListener("click", async (e) => {
     setNav("analysis");
     showTab("stress", currentRunId);
   } else if (nav === "optimize") {
-    if (!optimizedUrl) {
-      toast("当前结果没有优化件，生成时勾选「拓扑优化」");
+    if (!optimizedUrl && !optimized3dUrl) {
+      toast("当前结果没有优化件，生成时勾选「拓扑优化」或先跑 3D 整件优化");
       return;
     }
     setNav("optimize");
-    showingOptimized = true;
+    modelChoiceEpoch += 1;
+    showing3d = !!optimized3dUrl;
+    showingOptimized = !showing3d && !!optimizedUrl;
     switchView("model");
-    await loadStl(optimizedUrl, 0x86b7ff);
+    await loadStl(cacheBust(showing3d ? optimized3dUrl : optimizedUrl), showing3d ? 0x5eead4 : 0x86b7ff);
     renderModelBar();
+    renderMetrics(lastReport);
   } else if (nav === "docs") {
     setNav("docs");
     openDocs();
@@ -1018,14 +1498,22 @@ el.densityBtn.addEventListener("click", () => {
   else showTab("density", currentRunId);
 });
 el.compareBtn.addEventListener("click", async () => {
-  if (!optimizedUrl) {
-    toast("当前结果没有优化件，生成时勾选「拓扑优化」");
+  if (!optimizedUrl && !optimized3dUrl) {
+    toast("当前结果没有优化件，生成时勾选「拓扑优化」或先跑 3D 整件优化");
     return;
   }
-  showingOptimized = !showingOptimized;
+  const next3d = !showing3d && !showingOptimized && !!optimized3dUrl;
+  const next2d = !showing3d && !showingOptimized && !next3d && !!optimizedUrl;
+  modelChoiceEpoch += 1;
+  showing3d = next3d;
+  showingOptimized = next2d;
   switchView("model");
-  await loadStl(showingOptimized ? optimizedUrl : `/runs/${currentRunId}/model.stl`, showingOptimized ? 0x86b7ff : undefined);
+  await loadStl(
+    cacheBust(showing3d ? optimized3dUrl : showingOptimized ? optimizedUrl : `/runs/${currentRunId}/model.stl`),
+    showing3d ? 0x5eead4 : showingOptimized ? 0x86b7ff : undefined,
+  );
   renderModelBar();
+  renderMetrics(lastReport);
 });
 el.isoBtn.addEventListener("click", () => setPreset("iso"));
 el.viewPresets.addEventListener("click", (e) => {
