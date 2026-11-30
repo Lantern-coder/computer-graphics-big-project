@@ -14,10 +14,10 @@ from structgen import load_config
 from structgen.api import optimize3d_jobs
 from structgen.geometry.builder import cadquery_available
 from structgen.llm.client import LLMConfig
-from structgen.optimize.constrained import resize_legs
+from structgen.optimize.constrained import resize_legs, resize_shelf_board
 from structgen.optimize.intent import MATERIAL_LABELS, MaterialIntent, parse_modify_intent
 from structgen.pipeline import run
-from structgen.schema import conflicts, format_validation_error, validate_payload
+from structgen.schema import ShelfSpec, conflicts, format_validation_error, validate_payload
 
 router = APIRouter()
 RUNS_DIR = Path(load_config().get("run", {}).get("root", "runs")).resolve()
@@ -280,7 +280,7 @@ def modify(req: ModifyRequest) -> dict:
     params = json.loads(params_path.read_text(encoding="utf-8"))
     spec = validate_payload(params)
 
-    intent = parse_modify_intent(req.instruction)
+    intent = parse_modify_intent(req.instruction, spec)
     if intent is None:
         raise HTTPException(
             status_code=400,
@@ -316,7 +316,10 @@ def modify(req: ModifyRequest) -> dict:
             ),
         }
     else:
-        plan = resize_legs(spec, intent.direction, intent.amount, intent.unit)
+        if getattr(intent, "param", None) == "board_thickness_mm" and isinstance(spec, ShelfSpec):
+            plan = resize_shelf_board(spec, intent.direction, intent.amount, intent.unit)
+        else:
+            plan = resize_legs(spec, intent.direction, intent.amount, intent.unit)
         if not plan.get("ok"):
             raise HTTPException(status_code=400, detail=plan.get("reason", "无法修改"))
         if not plan.get("changed"):

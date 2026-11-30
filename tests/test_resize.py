@@ -11,14 +11,14 @@ import pytest
 
 from structgen.analysis.beam import analyze
 from structgen.materials import get_material
-from structgen.optimize.constrained import leg_safety, resize_legs, thin_legs
+from structgen.optimize.constrained import leg_safety, resize_legs, resize_shelf_board, thin_legs
 from structgen.optimize.intent import (
     MaterialIntent,
     ResizeIntent,
     parse_modify_intent,
     parse_resize_intent,
 )
-from structgen.schema import BridgeSpec, ChairSpec, TableSpec
+from structgen.schema import BridgeSpec, ChairSpec, ShelfSpec, TableSpec
 
 
 def chair(**kwargs) -> ChairSpec:
@@ -78,6 +78,18 @@ class TestIntent:
     def test_ambiguous_rejected(self):
         assert parse_resize_intent("调一下") is None
         assert parse_resize_intent("") is None
+
+    def test_shelf_frame_routes_to_board_thickness(self):
+        """置物架没有腿；「框架粗一点」必须落到层板/侧板厚度。"""
+        spec = ShelfSpec(width_mm=800, depth_mm=300, height_mm=1500, levels=4, load_kg=60)
+        intent = parse_resize_intent("框架粗一点，增加安全系数", spec)
+        assert isinstance(intent, ResizeIntent)
+        assert intent.param == "board_thickness_mm"
+        assert intent.direction == "thicker"
+
+    def test_shelf_leg_words_rejected(self):
+        spec = ShelfSpec(width_mm=800, depth_mm=300, height_mm=1500, levels=4, load_kg=60)
+        assert parse_resize_intent("腿粗一点", spec) is None
 
 
 class TestMaterialIntent:
@@ -168,3 +180,20 @@ class TestResize:
         plan = thin_legs(chair(), target_ratio=0.75)
         assert plan["direction"] == "thinner"
         assert plan["to_mm"] == pytest.approx(22.5, abs=0.2)
+
+    def test_shelf_thicker_reaches_safety_target(self):
+        """18 mm 时整架安全系数 1.33 不达标；加粗应找到 ≥2.0 的最小厚度。"""
+        spec = ShelfSpec(width_mm=800, depth_mm=300, height_mm=1500, levels=4, load_kg=60)
+        plan = resize_shelf_board(spec, "thicker", 0.25, "ratio")
+        assert plan["ok"] and plan["changed"]
+        assert plan["param"] == "board_thickness_mm"
+        assert plan["from_mm"] == 18.0
+        assert plan["to_mm"] >= 20.0
+        assert plan["safety_at_best"] >= 2.0
+        assert plan["safety_at_best"] > plan["safety_before"]
+
+    def test_shelf_thinner_refuses_when_below_target(self):
+        spec = ShelfSpec(width_mm=800, depth_mm=300, height_mm=1500, levels=4, load_kg=60)
+        plan = resize_shelf_board(spec, "thinner", 0.25, "ratio")
+        assert plan["ok"] is False or plan["changed"] is False
+        assert "不能再减薄" in plan["note"]

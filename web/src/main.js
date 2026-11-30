@@ -801,7 +801,7 @@ function renderPanel(data) {
                  ? `材料 ${MATERIAL_LABELS[rep.modify.from_material] || rep.modify.from_material} → ${
                      MATERIAL_LABELS[rep.modify.to_material] || rep.modify.to_material
                    } · 载荷保持 ${rep.modify.kept_load_kg} kg`
-                 : `腿截面${rep.modify.direction === "thicker" ? "加粗" : "变细"} ${rep.modify.from_mm} → ${
+                 : `${rep.modify.param === "board_thickness_mm" ? "层板/侧板厚度" : "腿截面"}${rep.modify.direction === "thicker" ? "加粗" : "变细"} ${rep.modify.from_mm} → ${
                      rep.modify.to_mm
                    } mm · 载荷保持 ${rep.modify.kept_load_kg} kg`
              }</div>

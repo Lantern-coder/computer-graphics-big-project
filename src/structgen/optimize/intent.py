@@ -11,11 +11,13 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
+from structgen.schema import ShelfSpec
+
 Direction = Literal["thicker", "thinner", "auto"]
 Unit = Literal["ratio", "mm", "abs"]
 
 # 支持微调的参数：目前只有腿截面（桥/架没有腿，接口层会拒绝）
-PARAM_LABELS = {"leg_section_mm": "腿截面"}
+PARAM_LABELS = {"leg_section_mm": "腿截面", "board_thickness_mm": "层板/侧板厚度"}
 
 _THICKER_WORDS = ("粗", "加厚", "加粗", "变厚", "壮实", "厚一点", "粗一点")
 _THINNER_WORDS = ("细", "薄", "纤", "苗条", "减细")
@@ -107,12 +109,12 @@ def _amount(text: str) -> tuple[float, Unit]:
     return 0.25, "ratio"
 
 
-def parse_modify_intent(text: str) -> ResizeIntent | MaterialIntent | None:
-    """微调总入口：先看是不是换材料，再看是不是改腿截面。"""
+def parse_modify_intent(text: str, spec: object | None = None) -> ResizeIntent | MaterialIntent | None:
+    """微调总入口：先看是不是换材料，再看是不是改腿截面/层板厚度。"""
     material = _material_intent(text)
     if material is not None:
         return material
-    return parse_resize_intent(text)
+    return parse_resize_intent(text, spec)
 
 
 def _material_intent(text: str) -> MaterialIntent | None:
@@ -130,8 +132,8 @@ def _material_intent(text: str) -> MaterialIntent | None:
     return None
 
 
-def parse_resize_intent(text: str) -> ResizeIntent | None:
-    """解析修改指令。解析不出方向、或改的不是腿，一律返回 None。
+def parse_resize_intent(text: str, spec: object | None = None) -> ResizeIntent | None:
+    """解析修改指令。解析不出方向、或改的不是可调构件，一律返回 None。
 
     例外：给出绝对目标（「腿改到 50 mm」）时可以不带方向词，
     方向由当前截面与目标值比较得出（auto），绝不由系统默认猜。
@@ -145,6 +147,21 @@ def parse_resize_intent(text: str) -> ResizeIntent | None:
         if unit != "abs":
             return None
         direction = "auto"
+
+    # 置物架没有腿，只有层板/侧板厚度。「框架粗一点」应落到 board_thickness_mm，
+    # 不能当成不存在的 leg_section_mm 再让接口报错。
+    if isinstance(spec, ShelfSpec):
+        if any(w in cleaned for w in ("腿", "脚")):
+            return None
+        if any(w in cleaned for w in ("桌面", "座面", "桥面", "靠背", "横撑")):
+            return None
+        return ResizeIntent(
+            param="board_thickness_mm",
+            direction=direction,
+            amount=amount,
+            unit=unit,
+            raw=cleaned,
+        )
 
     mentions_leg = any(w in cleaned for w in _LEG_WORDS)
     mentions_other = any(w in cleaned for w in _OTHER_PARTS)
