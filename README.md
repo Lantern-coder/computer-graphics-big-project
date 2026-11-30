@@ -106,11 +106,11 @@ configs/         默认配置、材料库、提示词版本
 | 报错回灌重试（≤3 轮） | ✅ 真实 LLM 已接，22 条评测一次成功率 100% | `trace.jsonl`、`report.retry` |
 | 力学近似 + 云图 | ✅ | `stress.png`，`docs/method.md` 误差声明 |
 | 手算对照 ≤15% | ✅（实测 0.00%） | `python -m structgen handcalc` |
-| SIMP 2.5D 优化 + 完整装配 | ✅ 完整装配 13.01→8.83 kg（−32.1%）、面板本身 −37.0%、挠度 +6.0%；默认导出水密整件 STL/GLB，面板件保留诊断 | `optimize/optimized_assembly.stl`、`optimize/optimized_panel.stl` |
+| SIMP 2.5D 优化 + 完整装配 | ✅ 完整装配 13.01→8.83 kg（−32.1%）、面板本身 −37.0%、挠度 +6.0%；2.5D 视图展示单独面板件，完整装配保留导出/诊断 | `optimize/optimized_assembly.stl`、`optimize/optimized_panel.stl` |
 | 按需整件 3D SIMP | ✅ 参数卡/模型条「3D 整件」触发；桌 50 mm 体素、24×12×14、约 100 s，椅 25 mm 体素并按四条腿位补齐竖向腿列，保留面板后与体素支撑并集 | `runs/<id>/optimize3d/optimized_3d.stl` |
 | 3D 密度体渲染 | ✅ `density_3d.bin`（R8/x-fastest）+ `density_3d.json` + `density_3d.npy`；Three.js `Data3DTexture` + ray marching，阈值/不透明度/步数实时调 | 工具条「体渲染」、右栏「打开 3D 密度体渲染」 |
 | 22 条评测（LLM 模式 v4-flash，含优化） | ✅ match 100%、一次/三轮内 100%、平均面板减重 37.0%、p50 13.9s | `eval/report/summary.md` |
-| 界面同屏 | ✅ WoodFlow 三栏：对话 / 3D 视口 / 参数+代码 / 底部指标；模型库、受力示意、原模型 ↔ 2.5D 整件切换、3D 密度体渲染 | `web/` |
+| 界面同屏 | ✅ WoodFlow 三栏：对话 / 3D 视口 / 参数+代码 / 底部指标；模型库、受力示意、原模型 ↔ 2.5D 面板切换、3D 密度体渲染 | `web/` |
 | P1 约束式微调（保持载荷） | ✅ 腿 40→30 mm，`report.modify` 可溯源 | `/api/modify`、界面「微调」 |
 | P1 参数卡直接编辑 | ✅ 数值/下拉项直接改，提交后另存新 run；`report.param_edit` 记录逐字段前后值 | `/api/runs/{id}/params`、右栏「编辑参数」 |
 | P1 材质与光照 | ✅ 原木 / 金属 / 树脂 + 阴影 | 工具条「外观」 |
