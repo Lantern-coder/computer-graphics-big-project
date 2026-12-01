@@ -33,6 +33,7 @@ jobs:
       - name: 安装轻量依赖
         run: |
           pip install pydantic numpy scipy trimesh manifold3d matplotlib pyyaml \
+                      contourpy shapely mapbox-earcut \
                       fastapi uvicorn httpx python-dotenv pytest pytest-cov
           pip install -e . --no-deps
       - name: 跑测试（不含几何）
