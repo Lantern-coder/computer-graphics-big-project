@@ -1,5 +1,4 @@
 import pytest
-from shapely.geometry import box
 
 from structgen.optimize.boundary import BoundaryOptions, resolve_boundary
 from structgen.optimize.simp2d import simp
@@ -79,6 +78,9 @@ def test_simp_accepts_ends_uniform_and_offset():
 
 
 def test_min_feature_opening_removes_thin_bar():
+    pytest.importorskip("shapely")
+    from shapely.geometry import box
+
     polygons = [box(0, 0, 100, 100).union(box(100, 45, 120, 55))]
     kept, removed_pct, applied = _apply_min_feature(polygons, 12.0)
     assert applied
