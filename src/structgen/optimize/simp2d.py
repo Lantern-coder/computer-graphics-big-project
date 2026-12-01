@@ -233,6 +233,50 @@ def evaluate_density(
     return _solve_density(system, density_arr, penal, thickness)
 
 
+def element_stress_field(
+    density: np.ndarray,
+    disp_field: np.ndarray,
+    nelx: int,
+    nely: int,
+    penal: float = 3.0,
+    nu: float = 0.3,
+) -> np.ndarray:
+    """按 Q4 单元中心应变计算 von Mises 应力场。
+
+    输入位移来自单位载荷、单位厚度的 2D 平面应力模型，因此返回值是
+    **相对应力**（同一模型内可比较），不是可直接标注 MPa 的物理应力。
+    需要绝对 MPa 时，调用方必须用实际载荷与板厚做量纲还原。
+    """
+    density_arr = np.asarray(density, dtype=np.float64)
+    if density_arr.shape != (nely, nelx):
+        raise ValueError(f"密度场尺寸应为 ({nely}, {nelx})，实际为 {density_arr.shape}")
+    disp = np.asarray(disp_field, dtype=np.float64).ravel()
+    system = _mesh_data(nelx, nely)
+    if disp.size != system["ndof"]:
+        raise ValueError(f"位移场长度应为 {system['ndof']}，实际为 {disp.size}")
+
+    # 单位正方形 Q4 单元中心处的应变-位移矩阵。
+    B = np.zeros((3, 8))
+    B[0, 0::2] = (-0.5, 0.5, 0.5, -0.5)
+    B[1, 1::2] = (-0.5, -0.5, 0.5, 0.5)
+    B[2, 0::2] = (-0.5, -0.5, 0.5, 0.5)
+    B[2, 1::2] = (-0.5, 0.5, 0.5, -0.5)
+
+    ue = disp[system["edof"]]
+    ex = ue @ B[0]
+    ey = ue @ B[1]
+    gxy = ue @ B[2]
+
+    # D(ρ) = ρ^p D0，E0=1；只比较相对大小，所以不引入材料 E。
+    rho = np.maximum(density_arr.ravel(), 1e-6) ** penal
+    c = rho / (1.0 - nu ** 2)
+    sx = c * (ex + nu * ey)
+    sy = c * (nu * ex + ey)
+    txy = c * ((1.0 - nu) / 2.0) * gxy
+    vm = np.sqrt(np.maximum(sx ** 2 - sx * sy + sy ** 2 + 3.0 * txy ** 2, 0.0))
+    return np.nan_to_num(vm, nan=0.0, posinf=0.0).reshape(nely, nelx)
+
+
 def simp(
     nelx: int = 80,
     nely: int = 40,
@@ -321,6 +365,7 @@ def simp(
         "snapshot_every": snapshot_every,
         "max_disp": final["max_disp"],
         "disp_field": final["disp_field"],
+        "stress_field": element_stress_field(x.reshape(nely, nelx), final["disp_field"], nelx, nely, penal),
         "boundary": {
             "supports": supports,
             "support_positions": list(support_positions or []),

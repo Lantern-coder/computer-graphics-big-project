@@ -135,6 +135,80 @@ def _save_density_png(density: np.ndarray, path: Path, title: str) -> str:
     return str(path)
 
 
+def _save_stress_field(
+    stress: np.ndarray,
+    a: float,
+    b: float,
+    thickness_mm: float,
+    out: Path,
+) -> dict[str, Any]:
+    """导出 2D 面板的相对 von Mises 应力场（uint8 + JSON + 预览图）。
+
+    应力来自单位载荷、单位厚度的平面应力模型，因此这里只保存归一化后的
+    相对场；绝对 MPa 需要调用方另行做量纲还原，不能直接使用本字段。
+    """
+    import json
+
+    import matplotlib
+
+    matplotlib.use("Agg")
+    matplotlib.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "Noto Sans CJK SC", "DejaVu Sans"]
+    matplotlib.rcParams["axes.unicode_minus"] = False
+    import matplotlib.pyplot as plt
+
+    arr = np.asarray(stress, dtype=np.float64)
+    peak = float(np.max(arr)) if arr.size else 0.0
+    # 四角支承/集中载荷会在角点产生离散奇异，直接按 max 归一化会把中间场压成全黑。
+    # 用 P99 截断显示范围，角点饱和为红色，内部梯度仍然可见；峰值单独保留。
+    clip = float(np.percentile(arr, 99)) if arr.size else 0.0
+    clip = max(clip, 1e-12)
+    normalized = np.clip(arr / clip, 0.0, 1.0)
+    frames = np.clip(np.rint(normalized * 255.0), 0, 255).astype(np.uint8)
+
+    bin_path = out / "stress_field.bin"
+    json_path = out / "stress_field.json"
+    png_path = out / "stress_field.png"
+    frames.tofile(bin_path)
+    meta = {
+        "file": bin_path.name,
+        "dtype": "uint8",
+        "shape": [int(arr.shape[0]), int(arr.shape[1])],
+        "order": "C",
+        "scale": 255.0,
+        "normalized": True,
+        "unit": "relative_von_mises",
+        "min": 0.0,
+        "max": 1.0,
+        "peak_relative": round(peak, 6),
+        "clip_relative": round(clip, 6),
+        "clip_percentile": 99,
+        "domain_mm": [float(a), float(b)],
+        "thickness_mm": round(float(thickness_mm), 3),
+        "note": "2D 单位载荷平面应力模型的相对 Mises 场；P99 截断显示，非 MPa 绝对应力",
+    }
+    json_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    fig, ax = plt.subplots(figsize=(7.2, 3.6), dpi=120)
+    im = ax.imshow(normalized, origin="lower", cmap="inferno", aspect="auto", vmin=0.0, vmax=1.0)
+    ax.set_title("面板相对 Mises 应力场（P99 截断）")
+    ax.set_xlabel("x / 单元")
+    ax.set_ylabel("y / 单元")
+    fig.colorbar(im, ax=ax, label="相对应力")
+    fig.tight_layout()
+    fig.savefig(png_path)
+    plt.close(fig)
+
+    return {
+        "stress_field_bin": str(bin_path),
+        "stress_field_json": str(json_path),
+        "stress_field_png": str(png_path),
+        "stress_field_shape": [int(arr.shape[0]), int(arr.shape[1])],
+        "stress_field_peak_relative": round(peak, 6),
+        "stress_field_clip_relative": round(clip, 6),
+        "stress_field_note": meta["note"],
+    }
+
+
 def _row_runs(density: np.ndarray, threshold: float) -> list[tuple[float, float, float, float]]:
     """把阈值化后的密度场按"行内连续段"合并成矩形块，返回 (cx, cy, len_x, len_y)（单位：格）。
 
@@ -538,6 +612,7 @@ def optimize(
     history_info = _save_density_history(
         opt, out, a, b, thickness_after, mesh_thr, boundary=boundary_report
     )
+    stress_info = _save_stress_field(opt["stress_field"], a, b, thickness_after, out)
 
     mesh_info: dict[str, Any] = {}
     assembly_info: dict[str, Any] = {}
@@ -630,6 +705,7 @@ def optimize(
         "boundary_conditions": boundary_report,
         "verification": verification,
         **history_info,
+        **stress_info,
         **mesh_info,
         **assembly_info,
         "passes_mass": mass_reduction_total >= 0.20,

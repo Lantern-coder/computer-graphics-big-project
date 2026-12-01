@@ -8,7 +8,7 @@
 
 **别人生成的是模型，我们生成的是结构。**
 
-一句话（中文）→ 结构化参数 → 模板化 CadQuery 代码 → 沙箱执行出 STL → 网格校验（8 项，失败自动回灌重试）→ 梁-板力学近似 + 云图 → SIMP 2.5D 拓扑优化 → marching squares 等值线重建 → 最小特征开运算 + 独立 2D 二次校核 → 浏览器里看模型、看云图、看参数，切换材质/导出 STL。生成时跑秒级 2.5D；3D 整件优化不再作为产品功能，界面只保留 2.5D 优化面板。边界按结构类型生成：桌/椅/置物架四角固支，桥按桥墩位置布支承线；前端可改边界/载荷并只重跑优化。
+一句话（中文）→ 结构化参数 → 模板化 CadQuery 代码 → 沙箱执行出 STL → 网格校验（8 项，失败自动回灌重试）→ 梁-板力学近似 + 2D 面板相对 Mises 应力场（P99 截断）→ SIMP 2.5D 拓扑优化 → marching squares 等值线重建 → 最小特征开运算 + 独立 2D 二次校核 → 浏览器里看模型、看应力场、看参数，切换材质/剖切/导出 STL。生成时跑秒级 2.5D；3D 整件优化不再作为产品功能，界面只保留 2.5D 优化面板。边界按结构类型生成：桌/椅/置物架四角固支，桥按桥墩位置布支承线；前端可改边界/载荷并只重跑优化。
 
 ---
 
@@ -47,7 +47,7 @@ copy .env.example .env      # Windows
 python -m structgen run "做一张 1.2 米长、0.6 米深、承重 30 公斤、四条腿、极简风原木餐桌"
 ```
 
-产物在 `runs/<时间>-<提示词>/`：`model.stl` `model.step` `model.glb` `model_code.py` `params.json` `report.json` `trace.jsonl` `stress.png` `views.png` `optimize/density.png` `optimize/density_hist.bin/.json/.npz`（迭代过程帧 + 边界快照）`optimize/optimized_assembly.stl`（完整装配）`optimize/optimized_panel.stl`（SIMP 面板诊断件）。
+产物在 `runs/<时间>-<提示词>/`：`model.stl` `model.step` `model.glb` `model_code.py` `params.json` `report.json` `trace.jsonl` `stress.png` `views.png` `optimize/density.png` `optimize/density_hist.bin/.json/.npz`（迭代过程帧 + 边界快照）`optimize/stress_field.bin/.json/.png`（2D 面板相对 Mises 场）`optimize/optimized_assembly.stl`（完整装配）`optimize/optimized_panel.stl`（SIMP 面板诊断件）。
 
 ### 开界面
 
@@ -118,9 +118,18 @@ configs/         默认配置、材料库、提示词版本
 | P1 一键导出 STL | ✅ 当前视图（原模型或优化件） | 工具条「导出 STL」 |
 | 演示视频（3–5 分钟一镜到底） | ✅ 3:12 字幕版 | `docs/demo.mp4` |
 | 加分：3D 打印样件 | ⬜ 未打印；1:5 打印件已备好 | `docs/print-guide.md` |
-| 单测 | ✅ **89 条全绿**（含等值线带孔网格、边界/载荷、二次校核、最小特征、密度历史导出、4 条 cadquery 几何、2 条完整装配） | `pytest` |
+| 单测 | ✅ **92 条全绿**（含等值线带孔网格、边界/载荷、应力场、二次校核、最小特征、密度历史导出、4 条 cadquery 几何、2 条完整装配） | `pytest` |
 
 **重要声明**：力学模型是工程近似，用于方案比较，不作为设计定案。详见 `docs/method.md`。
+
+### v0.3.0 图形学增强
+
+- **真实应力场**：`element_stress_field()` 用 Q4 单元中心 B 矩阵从位移场求 `εx/εy/γxy`，按 `D(ρ)=ρ³D0` 算 `σx/σy/τxy` 与 von Mises；后端导出 `stress_field.bin/json/png`，前端用 `DataTexture` 贴到 2.5D 面板，图例显示相对值而非伪 MPa。
+- **显示口径**：2D 单位载荷、单位厚度平面应力模型，P99 截断（`clip_percentile: 99`）避免四角奇异把内部场压黑；`peak_relative` 单独保留，`unit=relative_von_mises`。**不是整椅 3D FEM，也不是 MPa 绝对应力。**
+- **PBR / IBL**：`RoomEnvironment` + `PMREMGenerator` 生成环境贴图，ACES Filmic tone mapping，优化件用低饱和蓝灰 tint，避免 IBL 下过曝。
+- **程序化木纹**：物体坐标上的 fbm 噪声 + 域扭曲年轮，在 `color_fragment` 调 diffuse、`roughnessmap_fragment` 调粗糙度；STL 先 `computeVertexNormals` 再用 `toCreasedNormals(34°)` 平滑折痕。
+- **剖切**：高件沿水平面切（默认在顶面下 5 mm，如桌面），扁平 2.5D 面板沿长度方向竖切；滑杆调位置，只影响显示，不改变导出网格，也没有实体封口截面。
+- **范围限制**：真实应力场只覆盖 2.5D 优化面板；原模型/旧 run 回退为“受力示意”；未做 3D 整件连续应力云图、几何倒角或实体剖切封口。
 
 ---
 

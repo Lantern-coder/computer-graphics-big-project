@@ -2,6 +2,29 @@
 
 按里程碑标签归档，每次合并到 `main` 追加一条。
 
+## v0.3.0 — 真实应力场、PBR/木纹与剖切（2026-12-01）
+
+### 新增
+
+- **2D 面板相对 Mises 应力场**：`optimize/simp2d.element_stress_field()` 用 Q4 单元中心 B 矩阵从位移场求 `εx/εy/γxy`，按 `D(ρ)=ρ³D0` 求 `σx/σy/τxy` 与 von Mises；导出 `optimize/stress_field.bin/.json/.png`
+- **P99 截断**：四角固支/集中载荷的角点奇异用 P99 截断（`clip_percentile=99`）避免按 max 归一化把内部场压黑；`peak_relative` 单独保留，`unit=relative_von_mises`
+- **前端真实应力云图**：`ensureStressField()` 用 `DataTexture` 加载 uint8 场，`preparePanelStressUv()` 按 `domain_mm` 映射面板坐标；图例改为“相对 Mises 应力 / 2D · P99 截断”，旧 run 回退“受力示意”
+- **PBR / IBL**：`RoomEnvironment` + `PMREMGenerator` 生成环境贴图，ACES Filmic tone mapping，降低灯光/曝光避免优化件发白
+- **程序化木纹**：物体坐标 fbm + 域扭曲年轮，在 `color_fragment` 调 diffuse、`roughnessmap_fragment` 调粗糙度；STL 法线先 `computeVertexNormals` 再 `toCreasedNormals(34°)`
+- **剖切交互**：工具条“剖切”+ 高度/位置滑杆；高件水平切（默认顶面下 5 mm），扁平 2.5D 面板沿长度方向竖切；仅裁剪显示，不改变导出网格，无实体封口截面
+
+### 验证
+
+- `pytest` **92 条**全绿（新增 `test_stress_field.py` 3 条 + 完整装配应力文件断言）；`ruff check src tests` 通过
+- 桌 1200×600：`stress_field_shape=[40,80]`、`peak_relative≈0.399835`、`clip_relative≈0.086199`；质量 −31.8658%、挠度 +6.0%、二次校核 **1.709%** 通过
+- `npm run build` 通过；浏览器实测：真实应力云图呈四角→中心的 X 形高应力带与中心环状带；面板竖切可见内部拓扑；原模型水平切可见桌面切口；图例不再显示伪 MPa
+
+### 口径
+
+- 应力场是单位载荷/单位厚度的 2D 平面应力**相对量**，不是 MPa 绝对应力，也不是整件 3D FEM；
+- 只覆盖 2.5D 优化面板；原模型/旧 run 只能显示示意；
+- 剖切只影响显示，没有实体截面封口；未做几何级倒角，只有折痕法线平滑。
+
 ## v0.2.7 — 结构边界、重建校核与最小特征（2026-12-01）
 
 ### 新增

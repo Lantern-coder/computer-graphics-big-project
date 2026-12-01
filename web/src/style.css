@@ -365,7 +365,7 @@ svg polygon { fill: currentColor; stroke: none; }
 
 .legend {
   position: absolute; left: 20px; bottom: 22px; z-index: 4;
-  width: 168px; padding: 10px 11px 9px;
+  width: 218px; padding: 10px 11px 9px;
   border-radius: 11px; border: 1px solid rgba(38, 58, 86, 0.8);
   background: rgba(8, 17, 31, 0.72); backdrop-filter: blur(10px);
 }
@@ -455,10 +455,28 @@ svg polygon { fill: currentColor; stroke: none; }
 .process-legend .dot.load { background: #fb7185; box-shadow: 0 0 6px rgba(251, 113, 133, 0.8); }
 .process-legend .dot.domain { background: #22d3ee; box-shadow: 0 0 6px rgba(34, 211, 238, 0.8); }
 
+.section-panel {
+  position: absolute; right: 66px; bottom: calc(100% + 12px); z-index: 5;
+  width: 250px; padding: 10px 12px;
+  border-radius: 11px; border: 1px solid rgba(64, 94, 130, 0.9);
+  background: rgba(8, 17, 31, 0.96);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.34);
+  color: #b7c9dd; font-size: 10.5px;
+}
+.section-panel.hidden { display: none; }
+.section-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.section-head strong { font-size: 12px; color: #e6fffb; font-weight: 600; letter-spacing: 0.02em; }
+.section-head .tiny-icon { width: 20px; height: 20px; }
+.section-panel label { display: grid; grid-template-columns: 30px minmax(0, 1fr) 38px; align-items: center; gap: 7px; }
+.section-panel input[type="range"] { width: 100%; accent-color: #2dd4bf; cursor: pointer; }
+.section-panel output { text-align: right; color: #c7d5e8; font-variant-numeric: tabular-nums; }
+.section-panel p { margin: 7px 0 0; color: #7e93ad; font-size: 9.5px; line-height: 1.45; }
+
 @media (max-width: 900px) {
   .process-panel { width: 196px; right: 10px; }
   .process-head span { display: none; }
   .process-legend { display: none; }
+  .section-panel { width: 200px; right: 0; bottom: calc(100% + 8px); }
 }
 
 .volume-panel {
@@ -497,7 +515,7 @@ svg polygon { fill: currentColor; stroke: none; }
   display: flex; align-items: center; gap: 4px;
   padding: 6px; border-radius: 12px;
   border: 1px solid rgba(38, 58, 86, 0.85);
-  background: rgba(8, 17, 31, 0.78); backdrop-filter: blur(12px);
+  background: rgba(8, 17, 31, 0.9);
   box-shadow: 0 12px 35px rgba(0, 0, 0, 0.35);
 }
 .stage-toolbar button {

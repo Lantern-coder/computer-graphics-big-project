@@ -1,6 +1,8 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { toCreasedNormals } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
 const el = {
   status: document.getElementById("status"),
@@ -50,6 +52,13 @@ const el = {
   volumeSteps: document.getElementById("volumeSteps"),
   volumeStepsValue: document.getElementById("volumeStepsValue"),
   volumeMeta: document.getElementById("volumeMeta"),
+  sectionBtn: document.getElementById("sectionBtn"),
+  sectionPanel: document.getElementById("sectionPanel"),
+  sectionSlider: document.getElementById("sectionSlider"),
+  sectionValue: document.getElementById("sectionValue"),
+  sectionAxisLabel: document.getElementById("sectionAxisLabel"),
+  sectionHint: document.getElementById("sectionHint"),
+  sectionClose: document.getElementById("sectionClose"),
   processBtn: document.getElementById("processBtn"),
   processPanel: document.getElementById("processPanel"),
   processCanvas: document.getElementById("processCanvas"),
@@ -93,7 +102,21 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setClearColor(0x000000, 0);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.92;
+renderer.localClippingEnabled = true;
 el.canvas.appendChild(renderer.domElement);
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+const roomEnvironment = new RoomEnvironment();
+scene.environment = pmrem.fromScene(roomEnvironment, 0.04).texture;
+scene.environmentIntensity = 0.5;
+roomEnvironment.traverse((node) => {
+  if (node.geometry) node.geometry.dispose();
+  if (node.material) node.material.dispose();
+});
+pmrem.dispose();
 
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
@@ -103,9 +126,9 @@ controls.minDistance = 300;
 controls.maxDistance = 12000;
 controls.autoRotateSpeed = 0.75;
 
-scene.add(new THREE.AmbientLight(0xffffff, 0.38));
-scene.add(new THREE.HemisphereLight(0xcfe0ff, 0x101827, 0.55));
-const sun = new THREE.DirectionalLight(0xffffff, 1.8);
+scene.add(new THREE.AmbientLight(0xffffff, 0.24));
+scene.add(new THREE.HemisphereLight(0xcfe0ff, 0x101827, 0.38));
+const sun = new THREE.DirectionalLight(0xffffff, 1.35);
 sun.position.set(1200, 2400, 900);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
@@ -117,10 +140,10 @@ sun.shadow.camera.top = 2600;
 sun.shadow.camera.bottom = -2600;
 sun.shadow.bias = -0.0005;
 scene.add(sun);
-const fill = new THREE.DirectionalLight(0x9fb6ff, 0.65);
+const fill = new THREE.DirectionalLight(0x9fb6ff, 0.45);
 fill.position.set(-1200, 800, -900);
 scene.add(fill);
-const rim = new THREE.DirectionalLight(0x5eead4, 0.35);
+const rim = new THREE.DirectionalLight(0x5eead4, 0.22);
 rim.position.set(-800, 400, 1600);
 scene.add(rim);
 
@@ -181,12 +204,83 @@ let wireframe = false;
 let currentTint = undefined;
 let viewState = { center: new THREE.Vector3(), dist: 1600, size: new THREE.Vector3(1000, 1000, 1000) };
 
+const sectionPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0);
+let sectionEnabled = false;
+let sectionRatio = 0.55;
+let sectionRange = null;
+let sectionAxis = "y";
+let stressField = null;
+let stressFieldLoading = null;
+
 const MATERIALS = {
   pine: { label: "原木", color: 0xd9c39a, metalness: 0.05, roughness: 0.62, opacity: 1 },
   metal: { label: "金属", color: 0xb9c2d0, metalness: 0.82, roughness: 0.28, opacity: 1 },
   resin: { label: "树脂", color: 0x8fd3ff, metalness: 0.12, roughness: 0.36, opacity: 0.86 },
 };
 let currentMaterial = "pine";
+
+function applyClipping(mat) {
+  mat.clippingPlanes = sectionEnabled ? [sectionPlane] : [];
+  mat.clipShadows = true;
+  return mat;
+}
+
+const WOOD_FUNCTIONS = `
+  float wfHash(vec3 p) {
+    p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3));
+    p *= 17.0;
+    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+  }
+  float wfNoise(vec3 x) {
+    vec3 i = floor(x);
+    vec3 f = fract(x);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(mix(wfHash(i + vec3(0,0,0)), wfHash(i + vec3(1,0,0)), f.x),
+          mix(wfHash(i + vec3(0,1,0)), wfHash(i + vec3(1,1,0)), f.x), f.y),
+      mix(mix(wfHash(i + vec3(0,0,1)), wfHash(i + vec3(1,0,1)), f.x),
+          mix(wfHash(i + vec3(0,1,1)), wfHash(i + vec3(1,1,1)), f.x), f.y), f.z
+    );
+  }
+  float wfFbm(vec3 p) {
+    float v = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 4; i++) {
+      v += a * wfNoise(p);
+      p *= 2.02;
+      a *= 0.5;
+    }
+    return v;
+  }
+`;
+
+function applyWoodGrain(mat) {
+  mat.onBeforeCompile = (shader) => {
+    let frag = shader.fragmentShader;
+    frag = frag.replace(
+      "#include <color_fragment>",
+      `#include <color_fragment>
+      vec3 wp = vWoodPos * 0.012;
+      float grainNoise = wfFbm(wp);
+      float warp = wfFbm(wp * 2.3 + vec3(0.0, 1.7, 0.0));
+      float bands = 0.5 + 0.5 * sin((vWoodPos.x * 0.35 + vWoodPos.z * 0.08) * 0.10 + warp * 7.0);
+      float rings = smoothstep(0.70, 0.96, bands);
+      float tone = 0.94 - 0.16 * rings + 0.03 * (grainNoise - 0.5);
+      diffuseColor.rgb *= vec3(tone, tone * 0.97, tone * 0.88);`,
+    );
+    frag = frag.replace(
+      "#include <roughnessmap_fragment>",
+      `#include <roughnessmap_fragment>
+      roughnessFactor = clamp(roughnessFactor + (grainNoise - 0.5) * 0.12, 0.0, 1.0);`,
+    );
+    shader.vertexShader = `varying vec3 vWoodPos;\n${shader.vertexShader.replace(
+      "#include <begin_vertex>",
+      "#include <begin_vertex>\n  vWoodPos = position;",
+    )}`;
+    shader.fragmentShader = `varying vec3 vWoodPos;\n${WOOD_FUNCTIONS}\n${frag}`;
+  };
+  mat.customProgramCacheKey = () => "woodflow-wood-v1";
+}
 
 function meshMaterial(tint) {
   const m = MATERIALS[currentMaterial] || MATERIALS.pine;
@@ -197,7 +291,10 @@ function meshMaterial(tint) {
     transparent: m.opacity < 1,
     opacity: m.opacity,
     vertexColors: false,
+    envMapIntensity: currentMaterial === "metal" ? 1.0 : 0.72,
   });
+  applyClipping(mat);
+  if (currentMaterial === "pine" && tint === undefined) applyWoodGrain(mat);
   mat.wireframe = wireframe;
   if (tint === 0x5eead4) {
     mat.emissive = new THREE.Color(0x0b4a44);
@@ -212,7 +309,7 @@ function showNormalMaterial() {
   currentMesh.material = meshMaterial(currentTint);
 }
 
-/* ---- 应力表面着色：按梁-板模型的量级做一个“示意”分布，数值仍看底栏 ---- */
+/* ---- 应力表面着色：优先使用 2D 面板真实相对 Mises 场，旧结果回退为示意 ---- */
 const TURBO_STOPS = [
   [0.05, 0.02, 0.18],
   [0.11, 0.16, 0.55],
@@ -236,28 +333,115 @@ function turboColor(t) {
   );
 }
 
+const EMPTY_STRESS_TEXTURE = new THREE.DataTexture(new Uint8Array([0]), 1, 1, THREE.RedFormat);
+EMPTY_STRESS_TEXTURE.needsUpdate = true;
+
+function disposeStressField() {
+  if (stressField?.texture) stressField.texture.dispose();
+  stressField = null;
+  stressFieldLoading = null;
+}
+
+async function ensureStressField(runId) {
+  if (!runId || !lastReport?.optimize?.stress_field_bin) return null;
+  if (stressField?.runId === runId) return stressField;
+  if (stressFieldLoading?.runId === runId) return stressFieldLoading.promise;
+
+  const promise = (async () => {
+    const metaRes = await fetch(cacheBust(`/runs/${runId}/optimize/stress_field.json`));
+    if (!metaRes.ok) throw new Error("没有应力场元数据");
+    const meta = await metaRes.json();
+    const binRes = await fetch(cacheBust(`/runs/${runId}/optimize/stress_field.bin`));
+    if (!binRes.ok) throw new Error("没有应力场二进制");
+    const bytes = new Uint8Array(await binRes.arrayBuffer());
+    const ny = Number(meta.shape?.[0]);
+    const nx = Number(meta.shape?.[1]);
+    if (!nx || !ny || bytes.length !== nx * ny) throw new Error("应力场尺寸与元数据不一致");
+    const texture = new THREE.DataTexture(bytes, nx, ny, THREE.RedFormat, THREE.UnsignedByteType);
+    texture.minFilter = THREE.LinearFilter;
+    texture.magFilter = THREE.LinearFilter;
+    texture.wrapS = THREE.ClampToEdgeWrapping;
+    texture.wrapT = THREE.ClampToEdgeWrapping;
+    texture.unpackAlignment = 1;
+    texture.flipY = false;
+    texture.needsUpdate = true;
+    if (stressField?.texture) stressField.texture.dispose();
+    stressField = { runId, meta, texture };
+    return stressField;
+  })();
+
+  stressFieldLoading = { runId, promise };
+  try {
+    return await promise;
+  } catch {
+    disposeStressField();
+    return null;
+  } finally {
+    if (stressFieldLoading?.promise === promise) stressFieldLoading = null;
+  }
+}
+
+function stressFieldUsable() {
+  return Boolean(
+    stressField &&
+      showingOptimized &&
+      currentMesh &&
+      optimizedUrl &&
+      optimizedUrl.includes("optimized_panel.stl"),
+  );
+}
+
+function preparePanelStressUv(mesh, meta) {
+  const geo = mesh.geometry;
+  const pos = geo.getAttribute("position");
+  const domain = meta?.domain_mm;
+  if (!pos || !domain || domain.length !== 2) return false;
+  const uv = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i += 1) {
+    uv[i * 2] = THREE.MathUtils.clamp(pos.getX(i) / domain[0] + 0.5, 0, 1);
+    uv[i * 2 + 1] = THREE.MathUtils.clamp(pos.getY(i) / domain[1] + 0.5, 0, 1);
+  }
+  geo.setAttribute("stressUv", new THREE.BufferAttribute(uv, 2));
+  return true;
+}
+
 function paintStressVertices(mesh) {
   const geo = mesh.geometry;
   geo.computeBoundingBox();
+  if (!geo.getAttribute("stressUv")) {
+    const count = geo.getAttribute("position")?.count || 0;
+    geo.setAttribute("stressUv", new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+  }
   const box = geo.boundingBox;
   const center = box.getCenter(new THREE.Vector3());
   const size = box.getSize(new THREE.Vector3());
-  const mat = new THREE.MeshStandardMaterial({ metalness: 0.24, roughness: 0.5 });
+  const useField = stressFieldUsable() && preparePanelStressUv(mesh, stressField.meta);
+  const mat = new THREE.MeshStandardMaterial({ metalness: 0.12, roughness: 0.62, envMapIntensity: 0.45 });
+  mat.toneMapped = false;
+  applyClipping(mat);
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uMin = { value: box.min.clone() };
     shader.uniforms.uMax = { value: box.max.clone() };
     shader.uniforms.uCenter = { value: center.clone() };
     shader.uniforms.uSize = { value: size.clone() };
-    shader.vertexShader = `varying vec3 vObjPos;\n${shader.vertexShader.replace(
-      "#include <begin_vertex>",
-      "#include <begin_vertex>\n  vObjPos = position;",
-    )}`;
+    shader.uniforms.uStress = { value: useField ? stressField.texture : EMPTY_STRESS_TEXTURE };
+    shader.uniforms.uUseStress = { value: useField ? 1.0 : 0.0 };
+    shader.vertexShader = `varying vec3 vObjPos;
+      varying vec2 vStressUv;
+      attribute vec2 stressUv;
+      ${shader.vertexShader.replace(
+        "#include <begin_vertex>",
+        "#include <begin_vertex>\n  vObjPos = position;\n  vStressUv = stressUv;",
+      )}`;
     shader.fragmentShader = `
       varying vec3 vObjPos;
+      varying vec2 vStressUv;
       uniform vec3 uMin;
       uniform vec3 uMax;
       uniform vec3 uCenter;
       uniform vec3 uSize;
+      uniform sampler2D uStress;
+      uniform float uUseStress;
       vec3 turbo(float t) {
         float x = clamp(t, 0.0, 1.0) * 6.0;
         vec3 c0 = vec3(0.05, 0.02, 0.18);
@@ -290,10 +474,12 @@ function paintStressVertices(mesh) {
         } else {
           s = 0.12 + 0.55 * ((p.z - uMin.z) / sz);
         }
-        diffuseColor.rgb = turbo(s);`,
+        vec3 hintColor = turbo(s);
+        vec3 fieldColor = turbo(texture2D(uStress, vStressUv).r);
+        diffuseColor.rgb = mix(hintColor, fieldColor, uUseStress);`,
       )}`;
   };
-  mat.customProgramCacheKey = () => "woodflow-stress";
+  mat.customProgramCacheKey = () => "woodflow-stress-v2";
   mat.wireframe = wireframe;
   mesh.material.dispose();
   mesh.material = mat;
@@ -366,6 +552,94 @@ function setPresetActive(name) {
   [...el.viewPresets.children].forEach((b) => b.classList.toggle("active", b.dataset.preset === name));
 }
 
+function refreshSectionRange() {
+  if (!currentMesh) {
+    sectionRange = null;
+    return;
+  }
+  currentMesh.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(currentMesh);
+  if (box.isEmpty()) {
+    sectionRange = null;
+    return;
+  }
+  const size = box.getSize(new THREE.Vector3());
+  // 扁平 2.5D 面板沿长度方向竖切，避免水平切在俯视时看不出变化；高件仍水平切。
+  sectionAxis = size.y < Math.max(size.x, size.z) * 0.35 ? "x" : "y";
+  sectionRange = sectionAxis === "x"
+    ? { min: box.min.x, max: box.max.x }
+    : { min: box.min.y, max: box.max.y };
+  if (el.sectionAxisLabel) el.sectionAxisLabel.textContent = sectionAxis === "x" ? "位置" : "高度";
+  if (el.sectionHint) {
+    el.sectionHint.textContent = sectionAxis === "x"
+      ? "沿竖直面切开面板，检查内部拓扑；仅影响显示，不改变导出网格。"
+      : "沿水平面切开模型，检查内部结构；仅影响显示，不改变导出网格。";
+  }
+}
+
+function applySectionToMaterials() {
+  for (const mesh of [currentMesh, ghostMesh]) {
+    if (!mesh) continue;
+    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const mat of materials) {
+      if (!mat) continue;
+      mat.clippingPlanes = sectionEnabled ? [sectionPlane] : [];
+      mat.clipShadows = true;
+      mat.needsUpdate = true;
+    }
+  }
+}
+
+function updateSectionPlane() {
+  if (!sectionEnabled || !sectionRange) {
+    applySectionToMaterials();
+    return;
+  }
+  const cut = sectionRange.min + (sectionRange.max - sectionRange.min) * sectionRatio;
+  // 法线朝向切口外，保留 cut 以下/左侧的部分；只影响显示，不改模型。
+  if (sectionAxis === "x") {
+    sectionPlane.normal.set(-1, 0, 0);
+  } else {
+    sectionPlane.normal.set(0, -1, 0);
+  }
+  sectionPlane.constant = cut;
+  applySectionToMaterials();
+}
+
+function resetSectionRatioForMesh() {
+  if (!sectionRange) return;
+  const span = sectionRange.max - sectionRange.min;
+  // 扁平面板竖切在中间；高件默认在顶面下方 5mm 切开（如桌面）。
+  sectionRatio = sectionAxis === "x" ? 0.55 : 1 - Math.min(0.12, 5 / Math.max(span, 1));
+  setSectionRatio(sectionRatio);
+}
+
+function setSectionEnabled(on) {
+  if (on && !currentMesh) {
+    toast("先生成或载入一个模型，再使用剖切");
+    return;
+  }
+  sectionEnabled = Boolean(on);
+  el.sectionBtn.classList.toggle("active", sectionEnabled);
+  if (el.sectionPanel) {
+    el.sectionPanel.classList.toggle("hidden", !sectionEnabled);
+    el.sectionPanel.toggleAttribute("hidden", !sectionEnabled);
+  }
+  if (sectionEnabled) {
+    refreshSectionRange();
+    resetSectionRatioForMesh();
+  } else {
+    applySectionToMaterials();
+  }
+}
+
+function setSectionRatio(value) {
+  sectionRatio = Math.min(1, Math.max(0, Number(value) || 0));
+  if (el.sectionSlider) el.sectionSlider.value = String(sectionRatio);
+  if (el.sectionValue) el.sectionValue.textContent = `${Math.round(sectionRatio * 100)}%`;
+  updateSectionPlane();
+}
+
 function cacheBust(url) {
   return `${url}${url.includes("?") ? "&" : "?"}_=${Date.now()}`;
 }
@@ -383,6 +657,7 @@ function loadStl(url, tint) {
           currentMesh.material.dispose();
         }
         geometry.computeVertexNormals();
+        geometry = toCreasedNormals(geometry, THREE.MathUtils.degToRad(34));
         currentTint = tint;
         currentMesh = new THREE.Mesh(geometry, meshMaterial(tint));
         // STL 单位是 mm；几何是 Z 轴向上，转到 three 的 Y 轴向上
@@ -392,6 +667,10 @@ function loadStl(url, tint) {
         currentMesh.visible = currentView !== "volume";
         scene.add(currentMesh);
         frameObject(currentMesh);
+        if (sectionEnabled) {
+          refreshSectionRange();
+          resetSectionRatioForMesh();
+        }
         renderer.render(scene, camera);
         if (currentView === "stress") paintStressVertices(currentMesh);
         if (processOpen && showingOptimized) attachBoundaryOverlay();
@@ -741,7 +1020,7 @@ async function openProcess() {
       showing3d = false;
       showingOptimized = true;
       switchView("model");
-      await loadStl(cacheBust(optimizedUrl), 0x86b7ff);
+      await loadStl(cacheBust(optimizedUrl), 0x5a8fc4);
       renderModelBar();
       renderMetrics(lastReport);
     }
@@ -793,6 +1072,7 @@ function loadGhostStl(url) {
       (geometry) => {
         disposeGhostMesh();
         geometry.computeVertexNormals();
+        geometry = toCreasedNormals(geometry, THREE.MathUtils.degToRad(34));
         const material = new THREE.MeshStandardMaterial({
           color: 0xb9c9d6,
           metalness: 0.05,
@@ -801,7 +1081,9 @@ function loadGhostStl(url) {
           opacity: 0.16,
           depthWrite: false,
           side: THREE.DoubleSide,
+          envMapIntensity: 0.7,
         });
+        applyClipping(material);
         ghostMesh = new THREE.Mesh(geometry, material);
         ghostMesh.rotation.x = -Math.PI / 2;
         ghostMesh.renderOrder = 8;
@@ -1317,10 +1599,22 @@ function renderHeading(data) {
 
 function updateLegend(report) {
   const max = report && report.analysis && report.analysis.max_stress_mpa;
+  const field = currentView === "stress" && stressFieldUsable();
   el.legend.classList.remove("volume-mode", "optimized-mode");
-  if (el.legendTitle) el.legendTitle.textContent = "受力示意";
-  el.legendMax.textContent = typeof max === "number" ? `${fmt(max, 2)} MPa` : "— MPa";
-  el.legendNote.textContent = typeof max === "number" ? "梁-板模型 · 相对分布" : "示意";
+  if (field) {
+    if (el.legendTitle) el.legendTitle.textContent = "Mises 应力";
+    if (el.legendNote) el.legendNote.textContent = "2D 平面应力 · P99 截断";
+    if (el.legendMax) el.legendMax.textContent = "100%";
+  } else {
+    if (el.legendTitle) el.legendTitle.textContent = "受力示意";
+    if (el.legendNote) el.legendNote.textContent = "无应力场 · 仅示意";
+    if (el.legendMax) el.legendMax.textContent = "—";
+  }
+  const first = el.legend.querySelector(".legend-scale span");
+  if (first) first.textContent = "0";
+  if (field && typeof max === "number") {
+    if (el.legendNote) el.legendNote.textContent = `2D · P99 截断 · 峰值 ${fmt(max, 2)} MPa`;
+  }
 }
 
 function renderMetrics(report) {
@@ -1472,7 +1766,7 @@ el.modelbar.addEventListener("click", async (e) => {
   switchView("model");
   try {
     if (showingOptimized && optimizedUrl) {
-      await loadStl(cacheBust(optimizedUrl), 0x86b7ff);
+      await loadStl(cacheBust(optimizedUrl), 0x5a8fc4);
     } else {
       await loadStl(cacheBust(`/runs/${currentRunId}/model.stl`));
     }
@@ -1904,6 +2198,13 @@ function showTab(view, runId) {
   switchView(view);
   if (view === "stress") {
     updateLegend(lastReport);
+    if (showingOptimized && currentRunId) {
+      ensureStressField(currentRunId).then((field) => {
+        if (!field || currentView !== "stress") return;
+        applyStressColors(true);
+        updateLegend(lastReport);
+      });
+    }
   } else if (view === "density") {
     const img = showing3d && optimized3dDensityUrl ? optimized3dDensityUrl : `/runs/${runId}/optimize/density.png`;
     el.overlay.innerHTML = `<img src="${img}" alt="材料分布" />`;
@@ -1943,6 +2244,7 @@ async function renderRun(data) {
   closeProcess();
   densityHistory = null;
   densityHistoryRun = null;
+  disposeStressField();
   disposeVolumeMesh();
   disposeGhostMesh();
   const opt = lastReport.optimize || {};
@@ -1987,6 +2289,7 @@ el.form.addEventListener("submit", async (e) => {
   closeProcess();
   densityHistory = null;
   densityHistoryRun = null;
+  disposeStressField();
   disposeVolumeMesh();
   disposeGhostMesh();
   showingOptimized = false;
@@ -2176,7 +2479,7 @@ async function loadExisting(runId) {
   renderHeading({ params, report });
   renderModelBar();
   refreshProcessAvailability();
-  await loadStl(showingOptimized ? optimizedUrl : `/runs/${runId}/model.stl`, showingOptimized ? 0x86b7ff : undefined);
+  await loadStl(showingOptimized ? optimizedUrl : `/runs/${runId}/model.stl`, showingOptimized ? 0x5a8fc4 : undefined);
   renderMetrics(report);
   renderPanel({ report, params, params_human: report.params_human || "" });
   el.panel.dataset.runId = runId;
@@ -2307,7 +2610,7 @@ el.mainnav.addEventListener("click", async (e) => {
     showing3d = false;
     showingOptimized = true;
     switchView("model");
-    await loadStl(cacheBust(optimizedUrl), 0x86b7ff);
+    await loadStl(cacheBust(optimizedUrl), 0x5a8fc4);
     renderModelBar();
     renderMetrics(lastReport);
   } else if (nav === "docs") {
@@ -2327,8 +2630,21 @@ el.rotateBtn.addEventListener("click", () => {
   el.rotateBtn.classList.toggle("active", controls.autoRotate);
 });
 el.stressBtn.addEventListener("click", () => {
-  if (currentView === "stress") switchView("model");
-  else showTab("stress", currentRunId);
+  if (currentView === "stress") {
+    switchView("model");
+    return;
+  }
+  const openStress = async () => {
+    if (!showingOptimized && optimizedUrl) {
+      showing3d = false;
+      showingOptimized = true;
+      await loadStl(cacheBust(optimizedUrl), 0x5a8fc4);
+      renderModelBar();
+      renderMetrics(lastReport);
+    }
+    showTab("stress", currentRunId);
+  };
+  openStress().catch((err) => toast(`应力云图加载失败：${err.message || "未知错误"}`));
 });
 el.densityBtn.addEventListener("click", () => {
   if (currentView === "density") switchView("model");
@@ -2351,6 +2667,9 @@ el.processOffsetX?.addEventListener("input", (e) => {
 el.processReoptimize?.addEventListener("click", () => {
   reoptimizeBoundary().catch((err) => toast(`重算失败：${err.message || "未知错误"}`));
 });
+el.sectionBtn?.addEventListener("click", () => setSectionEnabled(!sectionEnabled));
+el.sectionClose?.addEventListener("click", () => setSectionEnabled(false));
+el.sectionSlider?.addEventListener("input", (e) => setSectionRatio(e.target.value));
 el.volumeBtn.addEventListener("click", () => {
   if (currentView === "volume") switchView("model");
   else showVolume(currentRunId);
@@ -2380,7 +2699,7 @@ el.compareBtn.addEventListener("click", async () => {
   switchView("model");
   await loadStl(
     cacheBust(showingOptimized ? optimizedUrl : `/runs/${currentRunId}/model.stl`),
-    showingOptimized ? 0x86b7ff : undefined,
+    showingOptimized ? 0x5a8fc4 : undefined,
   );
   renderModelBar();
   renderMetrics(lastReport);

@@ -51,6 +51,12 @@ def test_optimized_table_exports_complete_assembly_with_consistent_mass(tmp_path
     assert result["reanalysis_pass"] is True
     assert result["density_history_frames"] >= 2
     assert result["density_history_iters"][0] == 0
+    assert result["stress_field_shape"] == [40, 80]
+    assert Path(result["stress_field_bin"]).stat().st_size == 40 * 80
+    assert Path(result["stress_field_json"]).exists()
+    assert Path(result["stress_field_png"]).exists()
+    assert result["stress_field_peak_relative"] > 0
+    assert "相对" in result["stress_field_note"]
     assert result["mass_reduction_pct"] >= 20
     assert result["panel_mass_reduction_pct"] > result["mass_reduction_pct"]
 
