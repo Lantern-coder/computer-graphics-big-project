@@ -2,6 +2,29 @@
 
 按里程碑标签归档，每次合并到 `main` 追加一条。
 
+## v0.2.7 — 结构边界、重建校核与最小特征（2026-12-01）
+
+### 新增
+
+- **结构相关边界/载荷**：新增 `optimize/boundary.py`，`BoundaryOptions(supports, load, load_region, load_offset_x/y, support_positions)`；桌/椅/架默认四角固支、桥按 `pier_count` 生成桥墩支承线，默认中心集中载荷；支持 `ends/corners/piers` 与 `center/uniform/offset`，偏置越界直接报错
+- **前端边界编辑**：SIMP 过程面板增加边界/载荷下拉、偏置滑杆、「应用并重算」和动态图例；新增 `POST /api/runs/{run_id}/reoptimize`，只重跑 2.5D 优化，不重建几何
+- **优化后二次校核**：`_verify_reconstruction()` 把等值线多边形投影回 FE 网格，以 1% 弱材料、`penal=1` 做独立 2D 平面应力求解；报告新增 `verification`、`reanalysis_pass/error_pct/deflection_change_pct`
+- **最小特征/打印性**：6 mm 形态学开运算；新增 `mesh_min_feature_mm/removed_pct/applied/ok`、`mesh_printability_pass`、`mesh_contour_area_error_pct`；开运算删料超过 25% 时保留原轮廓并标记未应用
+- `configs/default.yaml` 新增 `min_feature_mm: 6`、`reanalysis_tolerance_pct: 15`，`thickness_scale_max` 1.35 → 1.5，让桥在桥墩支承 + 中心载荷下能守住 +6% 挠度
+
+### 验证
+
+- `pytest` **89 条**全绿（新增 `test_boundary_conditions.py` 6 条 + 桥默认边界与字段断言）；`ruff` 通过
+- 桌 1200×600：432 面板 / 496 装配三角面，质量 −31.8658%，挠度 +6.0%，二次校核误差 **1.709%** 通过，最小杆宽 6 mm、打印性通过
+- 桥 1500×300、2 墩：默认 `supports=piers`（0.015/0.985）、`load=center`，厚度缩放 1.442（25→34.6 mm），挠度 +6%，二次校核 **2.734%** 通过，面板 340 三角面
+- 浏览器实测：过程面板显示「二次校核 通过（1.7%） · 最小杆宽 6.0 mm」，切偏置载荷出现滑杆，应用并重算后仍通过
+
+### 口径
+
+- 二次校核是 2D 二值面板独立校核，不是 3D 重分析；
+- 最小特征是形态学近似，不等于切片软件的严格最小壁厚/最小杆宽；
+- 桥默认中心集中载荷；`uniform` 均布在桥上可能超出厚度上限，报告会显示不通过，不会静默通过。
+
 ## v0.2.6 — 等值线重建与 SIMP 过程回放（2026-11-30）
 
 ### 新增

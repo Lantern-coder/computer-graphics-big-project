@@ -14,8 +14,10 @@ from structgen import load_config
 from structgen.api import optimize3d_jobs
 from structgen.geometry.builder import cadquery_available
 from structgen.llm.client import LLMConfig
+from structgen.optimize.boundary import BoundaryOptions
 from structgen.optimize.constrained import resize_legs, resize_shelf_board
 from structgen.optimize.intent import MATERIAL_LABELS, MaterialIntent, parse_modify_intent
+from structgen.optimize.simp25d import optimize as optimize_simp
 from structgen.pipeline import run
 from structgen.schema import ShelfSpec, conflicts, format_validation_error, validate_payload
 
@@ -38,6 +40,7 @@ ALLOWED_FILES = {
 class GenerateRequest(BaseModel):
     prompt: str = Field(..., min_length=1, max_length=600)
     optimize: bool = True
+    boundary: BoundaryOptions | None = None
 
 
 class ModifyRequest(BaseModel):
@@ -50,6 +53,13 @@ class ParamEditRequest(BaseModel):
 
     params: dict[str, Any]
     optimize: bool = True
+    boundary: BoundaryOptions | None = None
+
+
+class ReoptimizeRequest(BaseModel):
+    """在已有 run 上只重跑 2.5D 优化，不重建几何。"""
+
+    boundary: BoundaryOptions = Field(default_factory=BoundaryOptions)
 
 
 class Optimize3DRequest(BaseModel):
@@ -84,7 +94,12 @@ def examples() -> dict:
 
 @router.post("/generate")
 def generate(req: GenerateRequest) -> dict:
-    bundle = run(req.prompt, out_root=RUNS_DIR, do_optimize=req.optimize)
+    bundle = run(
+        req.prompt,
+        out_root=RUNS_DIR,
+        do_optimize=req.optimize,
+        optimize_options=req.boundary,
+    )
     return bundle.to_dict()
 
 
@@ -146,6 +161,50 @@ def get_run(run_id: str) -> dict:
     if not path.exists():
         raise HTTPException(status_code=404, detail="run 不存在")
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+@router.post("/runs/{run_id}/reoptimize")
+def reoptimize(run_id: str, req: ReoptimizeRequest) -> dict:
+    """在已有模型上改边界/载荷并重跑 2.5D 优化，不重新生成几何。
+
+    2.5D 求解只需几秒，这里同步返回；前端可据此刷新当前 run，而不是
+    新建一个内容相同的 run。
+    """
+    run_dir = RUNS_DIR / run_id
+    report_path = run_dir / "report.json"
+    params_path = run_dir / "params.json"
+    if not report_path.exists() or not params_path.exists():
+        raise HTTPException(status_code=404, detail="run 不存在或缺少参数")
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    if report.get("status") != "ok":
+        raise HTTPException(status_code=400, detail="该 run 没有可优化的模型")
+    try:
+        spec = validate_payload(json.loads(params_path.read_text(encoding="utf-8")))
+    except (json.JSONDecodeError, ValidationError) as exc:
+        raise HTTPException(status_code=400, detail="run 参数损坏") from exc
+    analysis = report.get("analysis") or {}
+    if not analysis or "max_deflection_mm" not in analysis:
+        raise HTTPException(status_code=400, detail="该 run 缺少力学结果，请重新生成")
+    mass_g = float((report.get("build") or {}).get("mass_g") or analysis.get("mass_g") or 0.0)
+
+    try:
+        result = optimize_simp(
+            spec,
+            analysis,
+            run_dir,
+            mass_total_g=mass_g,
+            boundary=req.boundary,
+        )
+    except Exception as exc:  # noqa: BLE001 - 参数/求解错误返回 422，前端可展示原因
+        raise HTTPException(status_code=422, detail=f"重新优化失败：{exc}") from exc
+
+    report["optimize"] = result
+    report["reoptimize"] = {
+        "boundary": req.boundary.model_dump(mode="json"),
+        "note": "只重跑 2.5D 优化；几何与力学结果不变",
+    }
+    report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {"run_id": run_id, "report": report}
 
 
 @router.post("/runs/{run_id}/optimize3d")
@@ -249,7 +308,14 @@ def edit_params(run_id: str, req: ParamEditRequest) -> dict:
     prompt = f"参数卡编辑 {base_spec.type}"
     if report_path.exists():
         prompt = json.loads(report_path.read_text(encoding="utf-8")).get("prompt", prompt)
-    bundle = run(f"{prompt}｜参数卡编辑", out_root=RUNS_DIR, spec_override=new_spec, do_optimize=req.optimize)
+    run_kwargs: dict[str, Any] = {
+        "out_root": RUNS_DIR,
+        "spec_override": new_spec,
+        "do_optimize": req.optimize,
+    }
+    if req.boundary is not None:
+        run_kwargs["optimize_options"] = req.boundary
+    bundle = run(f"{prompt}｜参数卡编辑", **run_kwargs)
     meta = {
         "base_run_id": run_id,
         "instruction": "参数卡直接编辑",

@@ -13,7 +13,8 @@ import numpy as np
 from structgen import load_config
 from structgen.geometry.registry import build_layout
 from structgen.materials import get_material
-from structgen.optimize.simp2d import simp
+from structgen.optimize.boundary import BoundaryOptions, resolve_boundary
+from structgen.optimize.simp2d import evaluate_density, simp
 from structgen.schema import BridgeSpec, ChairSpec, ShelfSpec, SpecModel, TableSpec
 
 
@@ -222,15 +223,138 @@ def _contour_polygons(
     return polygons
 
 
+def _polygon_parts(geom: Any) -> list[Any]:
+    if geom is None or geom.is_empty:
+        return []
+    if geom.geom_type == "Polygon":
+        return [geom]
+    return [g for g in geom.geoms if g.geom_type == "Polygon" and not g.is_empty]
+
+
+def _apply_min_feature(
+    polygons: list[Any], min_feature_mm: float
+) -> tuple[list[Any], float, bool]:
+    """对等值线做形态学开运算，去掉小于最小打印特征的细杆。
+
+    返回（处理后的多边形，面积损失比例，是否真正应用）。如果开运算把
+    材料掏掉太多或全部掏空，就保留原轮廓并标记未应用，避免"为了可打印
+    把承重结构删没"。
+    """
+    if min_feature_mm <= 0:
+        return polygons, 0.0, False
+    radius = float(min_feature_mm) / 2.0
+    original_area = sum(float(p.area) for p in polygons)
+    opened: list[Any] = []
+    for poly in polygons:
+        try:
+            shrunk = poly.buffer(-radius, join_style=2)
+            grown = shrunk.buffer(radius, join_style=2)
+        except Exception:  # noqa: BLE001 - 单个多边形开运算失败就保留原形
+            return polygons, 0.0, False
+        opened.extend(_polygon_parts(grown))
+    if not opened:
+        return polygons, 0.0, False
+    new_area = sum(float(p.area) for p in opened)
+    removed_pct = 100.0 * max(0.0, 1.0 - new_area / max(original_area, 1e-12))
+    if removed_pct <= 0.01:
+        # 开运算没有删掉任何细杆时，保留原轮廓，避免无意义的顶点增密。
+        return polygons, 0.0, False
+    if new_area <= 0.01 * max(original_area, 1e-12) or removed_pct > 25.0:
+        return polygons, removed_pct, False
+    return opened, removed_pct, True
+
+
+def _verify_reconstruction(
+    polygons: list[Any],
+    density: np.ndarray,
+    a: float,
+    b: float,
+    lambda_t: float,
+    delta_before: float,
+    nelx: int,
+    nely: int,
+    supports: str,
+    support_positions: tuple[float, ...],
+    load_case: str,
+    load_region: float,
+    load_offset: tuple[float, float],
+    tolerance_pct: float,
+) -> dict[str, Any]:
+    """把等值线轮廓投影回 FE 网格，做一次独立的 2D 平面应力校核。
+
+    这不是 3D 重分析：它只回答"marching squares 重建后的二值面板，在同一
+    边界/载荷下是否还接近 SIMP 预测的柔度"。空单元给 1% 弱材料、线性插值，
+    避免离散后的孤立小块让刚度矩阵奇异，也避免 1e-6 材料造成条件数爆炸。
+    """
+    import shapely
+    from shapely.ops import unary_union
+
+    union = unary_union(polygons)
+    xs = -a / 2.0 + (np.arange(nelx) + 0.5) * (a / nelx)
+    ys = -b / 2.0 + (np.arange(nely) + 0.5) * (b / nely)
+    xx, yy = np.meshgrid(xs, ys)
+    inside = shapely.contains_xy(union, xx, yy)
+    # 二值重建的"空"单元给 1% 弱材料，并用线性插值（penal=1）求解。
+    # 若用 SIMP 的 penal=3，1% 会变成 1e-6，稀疏矩阵条件数过大，柔度会失真。
+    rho_reconstructed = np.where(inside, 1.0, 0.01)
+
+    kwargs_base = {
+        "nelx": nelx,
+        "nely": nely,
+        "supports": supports,
+        "support_positions": support_positions,
+        "load_case": load_case,
+        "load_region": load_region,
+        "load_offset": load_offset,
+        "penal": 3.0,
+    }
+    c_base = evaluate_density(np.ones((nely, nelx)), **kwargs_base)
+    c_simp = evaluate_density(density, **kwargs_base)
+    kwargs_binary = {**kwargs_base, "penal": 1.0}
+    c_reconstructed = evaluate_density(rho_reconstructed, **kwargs_binary)
+    if c_base["max_disp"] <= 0:
+        return {"reanalysis_error": "基线位移为 0，无法校核"}
+
+    ratio_simp = c_simp["max_disp"] / c_base["max_disp"]
+    ratio_reconstructed = c_reconstructed["max_disp"] / c_base["max_disp"]
+    error_pct = (ratio_reconstructed / max(ratio_simp, 1e-12) - 1.0) * 100.0
+    simp_deflection_change = (ratio_simp / lambda_t ** 3 - 1.0) * 100.0
+    reconstructed_deflection_change = (ratio_reconstructed / lambda_t ** 3 - 1.0) * 100.0
+    return {
+        "reanalysis_method": "contour_binary_2d_fe",
+        "reanalysis_base_compliance": round(float(c_base["compliance"]), 6),
+        "reanalysis_simp_compliance": round(float(c_simp["compliance"]), 6),
+        "reanalysis_contour_compliance": round(float(c_reconstructed["compliance"]), 6),
+        "reanalysis_simp_deflection_change_pct": round(simp_deflection_change, 3),
+        "reanalysis_deflection_change_pct": round(reconstructed_deflection_change, 3),
+        "reanalysis_error_pct": round(error_pct, 3),
+        "reanalysis_tolerance_pct": round(tolerance_pct, 3),
+        "reanalysis_pass": bool(abs(error_pct) <= tolerance_pct),
+        "reanalysis_contour_filled_fraction": round(float(inside.mean()), 4),
+        "reanalysis_deflection_mm": round(delta_before * ratio_reconstructed / lambda_t ** 3, 5),
+        "reanalysis_note": "等值线二值面板的独立 2D 平面应力校核，不是 3D 重分析",
+    }
+
+
 def _export_optimized_panel(
-    density: np.ndarray, a: float, b: float, t_after: float, out: Path, threshold: float
+    density: np.ndarray,
+    a: float,
+    b: float,
+    t_after: float,
+    out: Path,
+    threshold: float,
+    min_feature_mm: float = 0.0,
+    return_polygons: bool = False,
 ) -> dict[str, Any]:
     """把 2.5D 优化结果用 marching squares 等值线挤出成网格。"""
     import trimesh
 
-    polygons = _contour_polygons(density, a, b, threshold)
-    if not polygons:
+    raw_polygons = _contour_polygons(density, a, b, threshold)
+    if not raw_polygons:
         raise ValueError("等值线重建没有得到任何闭合多边形，请检查密度阈值")
+    polygons, removed_pct, min_feature_applied = _apply_min_feature(raw_polygons, min_feature_mm)
+    if not polygons:
+        raise ValueError("最小特征过滤后没有剩余材料")
 
     pieces = []
     for poly in polygons:
@@ -244,6 +368,9 @@ def _export_optimized_panel(
     mesh.merge_vertices()
 
     volume = float(abs(mesh.volume))
+    threshold_area = float((np.asarray(density) > threshold).mean() * a * b)
+    contour_area = float(sum(float(p.area) for p in polygons))
+    area_error_pct = 100.0 * (contour_area / max(threshold_area, 1e-12) - 1.0)
     stl_path = out / "optimized_panel.stl"
     glb_path = out / "optimized_panel.glb"
     mesh.export(stl_path)
@@ -251,7 +378,7 @@ def _export_optimized_panel(
         mesh.export(glb_path)
     except Exception:  # noqa: BLE001 - GLB 导出失败不影响 STL
         glb_path = None
-    return {
+    info = {
         "optimized_stl": str(stl_path),
         "optimized_glb": str(glb_path) if glb_path else None,
         "mesh_volume_mm3": round(volume, 1),
@@ -264,7 +391,16 @@ def _export_optimized_panel(
         "mesh_contours": len(polygons),
         "mesh_contour_rings": int(sum(1 + len(p.interiors) for p in polygons)),
         "mesh_islands": int(mesh.body_count),
+        "mesh_contour_area_mm2": round(contour_area, 1),
+        "mesh_threshold_area_mm2": round(threshold_area, 1),
+        "mesh_contour_area_error_pct": round(area_error_pct, 2),
+        "mesh_min_feature_mm": round(float(min_feature_mm), 2),
+        "mesh_min_feature_removed_pct": round(float(removed_pct), 2),
+        "mesh_min_feature_applied": bool(min_feature_applied),
     }
+    if return_polygons:
+        info["_polygons"] = polygons
+    return info
 
 
 def _save_density_history(
@@ -274,6 +410,7 @@ def _save_density_history(
     b: float,
     t_after: float,
     threshold: float,
+    boundary: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """导出 SIMP 迭代密度快照：uint8 二进制 + JSON 元数据 + npz 原始浮点数据。"""
     import json
@@ -302,6 +439,7 @@ def _save_density_history(
         "nely": int(opt["nely"]),
         "domain_mm": [float(a), float(b)],
         "thickness_after_mm": round(float(t_after), 2),
+        **({"boundary_conditions": boundary} if boundary else {}),
     }
     json_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
     return {
@@ -330,6 +468,7 @@ def optimize(
     analysis: dict[str, Any],
     out_dir: Path | str,
     mass_total_g: float = 0.0,
+    boundary: BoundaryOptions | dict | None = None,
 ) -> dict[str, Any]:
     cfg = load_config().get("optimize", {})
     nelx = int(cfg.get("nelx", 80))
@@ -343,21 +482,32 @@ def optimize(
     mesh_thr = float(cfg.get("mesh_threshold", 0.5))
     snapshot_every = int(cfg.get("snapshot_every", 5))
     export_mesh = bool(cfg.get("export_mesh", True))
+    min_feature_mm = float(cfg.get("min_feature_mm", 6.0))
+    reanalysis_tolerance_pct = float(cfg.get("reanalysis_tolerance_pct", 15.0))
 
     a, b, t, label = panel_of(spec)
     rho = get_material(spec.material.value).rho_g_mm3
     panel_volume = a * b * t
     panel_mass = panel_volume * rho
 
-    base = simp(nelx, nely, volfrac=1.0, penal=penal, rmin=rmin, maxiter=1)
+    bc = resolve_boundary(spec, boundary)
+    fe_kwargs = {
+        "nelx": nelx,
+        "nely": nely,
+        "supports": bc.supports,
+        "support_positions": bc.support_positions,
+        "load_case": bc.load,
+        "load_region": bc.load_region,
+        "load_offset": bc.load_offset,
+        "penal": penal,
+    }
+    base = evaluate_density(np.ones((nely, nelx)), **fe_kwargs)
     opt = simp(
-        nelx,
-        nely,
         volfrac=volfrac,
-        penal=penal,
         rmin=rmin,
         maxiter=iters,
         snapshot_every=snapshot_every,
+        **fe_kwargs,
     )
 
     disp0 = max(base["max_disp"], 1e-12)
@@ -378,29 +528,72 @@ def optimize(
     delta_before = float(analysis.get("max_deflection_mm", 0.0))
     delta_after = delta_before * residual_ratio if delta_before > 0 else 0.0
     total_after_est = mass_total_g - (panel_mass_before - mass_after_panel)
+    boundary_report = bc.to_report(a, b, t, thickness_after)
 
     out = Path(out_dir) / "optimize"
     out.mkdir(parents=True, exist_ok=True)
-    png = _save_density_png(opt["density"], out / "density.png", f"{label} SIMP 材料分布（体积分数 {volfrac:.2f}）")
-    history_info = _save_density_history(opt, out, a, b, thickness_after, mesh_thr)
+    png = _save_density_png(
+        opt["density"], out / "density.png", f"{label} SIMP 材料分布（体积分数 {volfrac:.2f}）"
+    )
+    history_info = _save_density_history(
+        opt, out, a, b, thickness_after, mesh_thr, boundary=boundary_report
+    )
 
     mesh_info: dict[str, Any] = {}
     assembly_info: dict[str, Any] = {}
+    verification: dict[str, Any] = {}
     if export_mesh:
         try:
-            mesh_info = _export_optimized_panel(opt["density"], a, b, thickness_after, out, mesh_thr)
+            mesh_info = _export_optimized_panel(
+                opt["density"],
+                a,
+                b,
+                thickness_after,
+                out,
+                mesh_thr,
+                min_feature_mm=min_feature_mm,
+                return_polygons=True,
+            )
+            polygons = mesh_info.pop("_polygons", [])
             mesh_info["mesh_mass_g"] = round(mesh_info["mesh_volume_mm3"] * rho, 1)
+            min_feature_ok = min_feature_mm <= 0 or float(
+                mesh_info.get("mesh_min_feature_removed_pct", 0.0)
+            ) <= 15.0
+            mesh_info["mesh_min_feature_ok"] = bool(min_feature_ok)
+            mesh_info["mesh_printability_pass"] = bool(
+                mesh_info.get("mesh_watertight")
+                and mesh_info.get("mesh_self_intersections") == 0
+                and mesh_info.get("mesh_islands", 0) <= 1
+                and min_feature_ok
+            )
             assembly_info = _export_optimized_assembly(
                 Path(mesh_info["optimized_stl"]), spec, thickness_after, rho, out
             )
+            if polygons:
+                verification = _verify_reconstruction(
+                    polygons,
+                    opt["density"],
+                    a,
+                    b,
+                    lambda_t,
+                    delta_before,
+                    nelx,
+                    nely,
+                    bc.supports,
+                    bc.support_positions,
+                    bc.load,
+                    bc.load_region,
+                    bc.load_offset,
+                    reanalysis_tolerance_pct,
+                )
+                mesh_info.update(verification)
         except Exception as exc:  # noqa: BLE001 - 网格导出失败不影响指标与主流程
             mesh_info = {**mesh_info, "mesh_error": f"{type(exc).__name__}: {exc}"}
 
     # 有完整装配网格时以网格实测体积为准；没有时退回参数化体积估算。
     total_after = float(assembly_info.get("assembly_mass_g", total_after_est))
     mass_reduction_total = 1.0 - total_after / max(mass_total_g, 1e-12)
-    thr = mesh_thr
-    filled = float((opt["density"] > thr).mean())
+    filled = float((opt["density"] > mesh_thr).mean())
     result = {
         "backend": "simp25d",
         "panel": label,
@@ -429,26 +622,24 @@ def optimize(
         "deflection_change_pct": (residual_ratio - 1.0) * 100.0,
         "compliance_history": opt["compliance_history"],
         "density_png": png,
-        "supports": "four_corners",
-        "load_region": "center",
+        "supports": bc.supports,
+        "load": bc.load,
+        "load_region": bc.load_region,
         "load_direction": "down",
-        "boundary_conditions": {
-            "supports": "four_corners",
-            "load": "center",
-            "load_direction": "down",
-            "design_domain_mm": [a, b],
-            "thickness_mm": t,
-            "thickness_after_mm": round(thickness_after, 1),
-        },
+        "load_offset_normalized": list(bc.load_offset),
+        "boundary_conditions": boundary_report,
+        "verification": verification,
         **history_info,
         **mesh_info,
         **assembly_info,
         "passes_mass": mass_reduction_total >= 0.20,
         "passes_deflection": (residual_ratio - 1.0) <= 0.1001,
         "note": (
-            f"平面 SIMP 体积分数 {opt['volume_fraction_actual']:.2f}；挤出厚度 {t:.1f}→{thickness_after:.1f} mm（×{lambda_t:.2f}）"
-            "，按板弯曲刚度 ∝ t³ 守回挠度约束。优化面板已与原支撑合成完整装配件；"
-            "整件减重按装配网格体积计算，挠度仍为模型折算，非三维重分析"
+            f"平面 SIMP 体积分数 {opt['volume_fraction_actual']:.2f}；"
+            f"挤出厚度 {t:.1f}→{thickness_after:.1f} mm（×{lambda_t:.2f}），"
+            "按板弯曲刚度 ∝ t³ 守回挠度约束。优化面板已与原支撑合成完整装配件；"
+            "整件减重按装配网格体积计算，挠度仍为模型折算，非三维重分析。"
+            "reanalysis 是对等值线二值面板的独立 2D 校核，不是 3D 重分析。"
         ),
     }
     result["optimized_panel_stl"] = mesh_info.get("optimized_stl")

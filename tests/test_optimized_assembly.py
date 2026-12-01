@@ -44,6 +44,11 @@ def test_optimized_table_exports_complete_assembly_with_consistent_mass(tmp_path
     assert result["mesh_boxes"] == 0
     assert result["mesh_contours"] >= 1
     assert result["mesh_triangles"] < 1000
+    assert result["boundary_conditions"]["supports"] == "corners"
+    assert result["boundary_conditions"]["load"] == "center"
+    assert result["mesh_min_feature_mm"] == pytest.approx(6.0)
+    assert result["mesh_printability_pass"] is True
+    assert result["reanalysis_pass"] is True
     assert result["density_history_frames"] >= 2
     assert result["density_history_iters"][0] == 0
     assert result["mass_reduction_pct"] >= 20
@@ -78,3 +83,15 @@ def test_shelf_assembly_replaces_every_layer_and_keeps_side_panels():
     assert len(panel_tops) == 4
     assert panel_tops == sorted(panel_tops)
     assert panel_tops[-1] == spec.height_mm
+
+
+def test_bridge_uses_pier_supports_and_center_load(tmp_path: Path):
+    from structgen.schema import BridgeSpec
+
+    spec = BridgeSpec(span_mm=1500, width_mm=300, pier_count=2)
+    result = optimize(spec, {"max_deflection_mm": 0.5}, tmp_path, mass_total_g=50000.0)
+    assert result["supports"] == "piers"
+    assert result["load"] == "center"
+    assert len(result["boundary_conditions"]["support_positions_normalized"]) == 2
+    assert result["boundary_conditions"]["support_label"] == "桥墩支承"
+    assert result["boundary_conditions"]["load_label"] == "中心集中载荷"

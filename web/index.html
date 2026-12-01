@@ -159,11 +159,28 @@
                 <span id="processCompliance">柔度 —</span>
                 <span id="processShape">—</span>
               </div>
+              <div id="processVerify" class="process-verify">二次校核 — · 最小杆宽 —</div>
+              <div class="process-boundary">
+                <label>
+                  <span>边界</span>
+                  <select id="processSupport" aria-label="边界条件"></select>
+                </label>
+                <label>
+                  <span>载荷</span>
+                  <select id="processLoad" aria-label="载荷类型"></select>
+                </label>
+                <label id="processOffsetWrap" class="process-offset hidden" hidden>
+                  <span>偏置</span>
+                  <input id="processOffsetX" type="range" min="-0.3" max="0.3" step="0.05" value="0" />
+                  <output id="processOffsetXValue">0</output>
+                </label>
+                <button id="processReoptimize">应用并重算</button>
+              </div>
               <div class="process-actions">
                 <button id="processPlay">▶ 播放</button>
                 <div class="process-legend">
-                  <span><i class="dot support"></i>四角固支</span>
-                  <span><i class="dot load"></i>中心载荷</span>
+                  <span><i class="dot support"></i><b id="processSupportLabel">四角固支</b></span>
+                  <span><i class="dot load"></i><b id="processLoadLabel">中心载荷</b></span>
                   <span><i class="dot domain"></i>设计域</span>
                 </div>
               </div>

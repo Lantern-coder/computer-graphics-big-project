@@ -8,7 +8,7 @@
 
 **别人生成的是模型，我们生成的是结构。**
 
-一句话（中文）→ 结构化参数 → 模板化 CadQuery 代码 → 沙箱执行出 STL → 网格校验（8 项，失败自动回灌重试）→ 梁-板力学近似 + 云图 → SIMP 2.5D 拓扑优化 → 浏览器里看模型、看云图、看参数，切换材质/导出 STL。生成时跑秒级 2.5D；3D 整件优化不再作为产品功能，界面只保留 2.5D 优化面板。
+一句话（中文）→ 结构化参数 → 模板化 CadQuery 代码 → 沙箱执行出 STL → 网格校验（8 项，失败自动回灌重试）→ 梁-板力学近似 + 云图 → SIMP 2.5D 拓扑优化 → marching squares 等值线重建 → 最小特征开运算 + 独立 2D 二次校核 → 浏览器里看模型、看云图、看参数，切换材质/导出 STL。生成时跑秒级 2.5D；3D 整件优化不再作为产品功能，界面只保留 2.5D 优化面板。边界按结构类型生成：桌/椅/置物架四角固支，桥按桥墩位置布支承线；前端可改边界/载荷并只重跑优化。
 
 ---
 
@@ -47,7 +47,7 @@ copy .env.example .env      # Windows
 python -m structgen run "做一张 1.2 米长、0.6 米深、承重 30 公斤、四条腿、极简风原木餐桌"
 ```
 
-产物在 `runs/<时间>-<提示词>/`：`model.stl` `model.step` `model.glb` `model_code.py` `params.json` `report.json` `trace.jsonl` `stress.png` `views.png` `optimize/density.png` `optimize/density_hist.bin/.json/.npz`（迭代过程帧）`optimize/optimized_assembly.stl`（完整装配）`optimize/optimized_panel.stl`（SIMP 面板诊断件）。
+产物在 `runs/<时间>-<提示词>/`：`model.stl` `model.step` `model.glb` `model_code.py` `params.json` `report.json` `trace.jsonl` `stress.png` `views.png` `optimize/density.png` `optimize/density_hist.bin/.json/.npz`（迭代过程帧 + 边界快照）`optimize/optimized_assembly.stl`（完整装配）`optimize/optimized_panel.stl`（SIMP 面板诊断件）。
 
 ### 开界面
 
@@ -107,7 +107,9 @@ configs/         默认配置、材料库、提示词版本
 | 力学近似 + 云图 | ✅ | `stress.png`，`docs/method.md` 误差声明 |
 | 手算对照 ≤15% | ✅（实测 0.00%） | `python -m structgen handcalc` |
 | SIMP 2.5D 优化 + 完整装配 | ✅ 等值线重建（marching squares）；完整装配 13.01→8.86 kg（−31.9%）、面板本身 −37.0%、挠度 +6.0% | `optimize/optimized_assembly.stl`、`optimize/optimized_panel.stl` |
-| SIMP 过程回放 + 设计域/边界/载荷 | ✅ 7 帧密度快照、滑块/播放、设计域线框 + 四角固支 + 中心载荷箭头 | `optimize/density_hist.bin/.json`、工具条「优化过程」 |
+| 结构相关边界 + 可配置载荷 | ✅ 桌/椅/架四角、桥桥墩支承线；中心/均布/偏置载荷；前端「应用并重算」 | `report.optimize.boundary_conditions`、`/api/runs/{id}/reoptimize` |
+| 优化过程回放 + 边界/载荷叠加 | ✅ 7 帧密度快照、滑块/播放、设计域线框 + 支承线/角点 + 载荷箭头 | `optimize/density_hist.bin/.json`、工具条「优化过程」 |
+| 重建二次校核 + 最小特征 | ✅ 等值线二值面板独立 2D 校核（默认 15% 容差）；6 mm 开运算 + 可打印性指标 | `report.optimize.reanalysis_*`、`mesh_min_feature_*` |
 | 22 条评测（LLM 模式 v4-flash，含优化） | ✅ match 100%、一次/三轮内 100%、平均面板减重 37.0%、p50 13.9s | `eval/report/summary.md` |
 | 界面同屏 | ✅ WoodFlow 三栏：对话 / 3D 视口 / 参数+代码 / 底部指标；模型库、受力示意、原模型 ↔ 2.5D 面板切换 | `web/` |
 | P1 约束式微调（保持载荷） | ✅ 腿 40→30 mm，`report.modify` 可溯源 | `/api/modify`、界面「微调」 |
@@ -116,7 +118,7 @@ configs/         默认配置、材料库、提示词版本
 | P1 一键导出 STL | ✅ 当前视图（原模型或优化件） | 工具条「导出 STL」 |
 | 演示视频（3–5 分钟一镜到底） | ✅ 3:12 字幕版 | `docs/demo.mp4` |
 | 加分：3D 打印样件 | ⬜ 未打印；1:5 打印件已备好 | `docs/print-guide.md` |
-| 单测 | ✅ **82 条全绿**（含等值线带孔网格、密度历史导出、4 条 cadquery 几何、2 条完整装配） | `pytest` |
+| 单测 | ✅ **89 条全绿**（含等值线带孔网格、边界/载荷、二次校核、最小特征、密度历史导出、4 条 cadquery 几何、2 条完整装配） | `pytest` |
 
 **重要声明**：力学模型是工程近似，用于方案比较，不作为设计定案。详见 `docs/method.md`。
 

@@ -57,8 +57,17 @@ const el = {
   processIter: document.getElementById("processIter"),
   processCompliance: document.getElementById("processCompliance"),
   processShape: document.getElementById("processShape"),
+  processVerify: document.getElementById("processVerify"),
   processPlay: document.getElementById("processPlay"),
   processClose: document.getElementById("processClose"),
+  processSupport: document.getElementById("processSupport"),
+  processLoad: document.getElementById("processLoad"),
+  processOffsetWrap: document.getElementById("processOffsetWrap"),
+  processOffsetX: document.getElementById("processOffsetX"),
+  processOffsetXValue: document.getElementById("processOffsetXValue"),
+  processReoptimize: document.getElementById("processReoptimize"),
+  processSupportLabel: document.getElementById("processSupportLabel"),
+  processLoadLabel: document.getElementById("processLoadLabel"),
   legendTitle: document.getElementById("legendTitle"),
   legend: document.getElementById("legend"),
   compareBtn: document.getElementById("compareBtn"),
@@ -154,6 +163,7 @@ let processFrame = 0;
 let processTimer = null;
 let processOpen = false;
 let boundaryOverlay = null;
+let boundaryReoptimizing = false;
 let showingOptimized = false;
 let showing3d = false;
 // 用户手动切换模型视图的序号；3D 任务完成时据此判断是否还能自动跳到 3D
@@ -394,6 +404,115 @@ function loadStl(url, tint) {
 }
 
 /* ---------------- SIMP 过程回放 + 设计域/边界/载荷 ---------------- */
+const SUPPORT_LABELS = { auto: "结构默认", corners: "四角固支", ends: "两端固支", piers: "桥墩支承" };
+const LOAD_LABELS = { auto: "结构默认", center: "中心集中载荷", uniform: "全板均布载荷", offset: "偏置集中载荷" };
+
+function fillBoundarySelect(select, items, value) {
+  if (!select) return;
+  select.innerHTML = items.map(([key, label]) => `<option value="${key}">${label}</option>`).join("");
+  select.value = items.some(([key]) => key === value) ? value : items[0][0];
+}
+
+function boundaryType() {
+  return String(lastParams?.type || lastReport?.params?.type || "");
+}
+
+function populateBoundaryControls() {
+  const type = boundaryType();
+  const bc = lastReport?.optimize?.boundary_conditions || {};
+  const support = bc.supports || "auto";
+  const load = bc.load || "auto";
+  const supportItems = type === "bridge"
+    ? [["auto", "桥墩支承（默认）"], ["piers", "桥墩支承"], ["ends", "两端固支"], ["corners", "四角固支"]]
+    : [["auto", "四角固支（默认）"], ["corners", "四角固支"], ["ends", "两端固支"]];
+  const loadItems = [["auto", "按结构默认"], ["center", "中心集中"], ["uniform", "全板均布"], ["offset", "偏置集中"]];
+  fillBoundarySelect(el.processSupport, supportItems, support === "four_corners" ? "corners" : support);
+  fillBoundarySelect(el.processLoad, loadItems, load);
+  const offset = Number(bc.load_offset_normalized?.[0] || 0);
+  if (el.processOffsetX) el.processOffsetX.value = String(offset);
+  if (el.processOffsetXValue) el.processOffsetXValue.textContent = offset.toFixed(2);
+  updateBoundaryLabels();
+}
+
+function updateBoundaryLabels() {
+  const support = el.processSupport?.value || "auto";
+  const load = el.processLoad?.value || "auto";
+  const type = boundaryType();
+  const displaySupport = support === "auto" ? (type === "bridge" ? "桥墩支承" : "四角固支") : SUPPORT_LABELS[support];
+  const displayLoad = load === "auto" ? "中心集中载荷" : LOAD_LABELS[load];
+  if (el.processSupportLabel) el.processSupportLabel.textContent = displaySupport;
+  if (el.processLoadLabel) el.processLoadLabel.textContent = displayLoad;
+  const isOffset = load === "offset";
+  if (el.processOffsetWrap) {
+    el.processOffsetWrap.classList.toggle("hidden", !isOffset);
+    if (isOffset) el.processOffsetWrap.removeAttribute("hidden");
+    else el.processOffsetWrap.setAttribute("hidden", "");
+  }
+}
+
+function updateProcessVerification(report) {
+  if (!el.processVerify) return;
+  const o = report?.optimize || {};
+  if (o.reanalysis_pass == null && o.mesh_min_feature_mm == null) {
+    el.processVerify.textContent = "二次校核 — · 最小杆宽 —";
+    return;
+  }
+  const pass = o.reanalysis_pass === true ? "通过" : o.reanalysis_pass === false ? "未通过" : "—";
+  const error = o.reanalysis_error_pct == null ? "—" : `${fmt(o.reanalysis_error_pct, 1)}%`;
+  const minWidth = o.mesh_min_feature_mm == null ? "—" : `${fmt(o.mesh_min_feature_mm, 1)} mm`;
+  const deflectionWarn =
+    o.passes_deflection === false && o.deflection_change_pct != null
+      ? ` · 挠度 ${fmt(o.deflection_change_pct, 1)}% 超限`
+      : "";
+  el.processVerify.textContent = `二次校核 ${pass}（${error}） · 最小杆宽 ${minWidth}${deflectionWarn}`;
+}
+
+async function reoptimizeBoundary() {
+  if (!currentRunId || boundaryReoptimizing) return;
+  const support = el.processSupport?.value || "auto";
+  const load = el.processLoad?.value || "auto";
+  const offsetX = Number(el.processOffsetX?.value || 0);
+  const region = Number(lastReport?.optimize?.load_region ?? 0.3);
+  boundaryReoptimizing = true;
+  el.processReoptimize.disabled = true;
+  el.processReoptimize.textContent = "重算中…";
+  try {
+    const res = await fetch(`/api/runs/${encodeURIComponent(currentRunId)}/reoptimize`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        boundary: {
+          supports: support,
+          load,
+          load_region: region,
+          load_offset_x: offsetX,
+          load_offset_y: 0,
+        },
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+    const runId = currentRunId;
+    await loadExisting(runId);
+    if (optimizedUrl) await openProcess();
+    const opt = data.report?.optimize || {};
+    if (opt.passes_deflection === false) {
+      toast(
+        `边界已更新，但挠度 ${fmt(opt.deflection_change_pct, 1)}% 超过 +10% 目标；` +
+          "桥面均布等极端工况请改用中心集中或调整厚度/参数",
+      );
+    } else {
+      toast("边界/载荷已更新，2.5D 面板已重算");
+    }
+  } catch (err) {
+    toast(`重算失败：${err.message || "未知错误"}`);
+  } finally {
+    boundaryReoptimizing = false;
+    el.processReoptimize.disabled = false;
+    el.processReoptimize.textContent = "应用并重算";
+  }
+}
+
 async function loadDensityHistory(runId, opt) {
   if (densityHistoryRun === runId && densityHistory) return densityHistory;
   densityHistory = null;
@@ -539,9 +658,16 @@ function attachBoundaryOverlay() {
   disposeBoundaryOverlay();
   if (!processOpen || !currentMesh || !showingOptimized) return;
   const o = lastReport?.optimize || {};
+  const bc = o.boundary_conditions || {};
   const a = Number(o.domain_mm?.[0]) || 1000;
   const b = Number(o.domain_mm?.[1]) || 500;
   const t = Number(o.thickness_after_mm) || 20;
+  const supportType = bc.supports === "four_corners" ? "corners" : (bc.supports || o.supports || "corners");
+  const supportPositions = Array.isArray(bc.support_positions_normalized)
+    ? bc.support_positions_normalized
+    : [];
+  const loadType = bc.load || o.load || "center";
+  const loadOffset = Array.isArray(bc.load_offset_normalized) ? bc.load_offset_normalized : [0, 0];
   const group = new THREE.Group();
   group.name = "boundary-overlay";
   group.renderOrder = 12;
@@ -556,23 +682,38 @@ function attachBoundaryOverlay() {
   group.add(edge);
 
   const supportMat = new THREE.MeshBasicMaterial({ color: 0x60a5fa, depthTest: false });
-  const supportGeo = new THREE.CylinderGeometry(5.5, 5.5, 14, 10);
-  for (const x of [-a / 2, a / 2]) {
-    for (const y of [-b / 2, b / 2]) {
-      const marker = new THREE.Mesh(supportGeo, supportMat);
-      marker.rotation.x = Math.PI / 2;
-      marker.position.set(x, y, 0);
-      marker.renderOrder = 13;
-      group.add(marker);
+  if (supportType === "corners") {
+    const supportGeo = new THREE.CylinderGeometry(5.5, 5.5, 14, 10);
+    for (const x of [-a / 2, a / 2]) {
+      for (const y of [-b / 2, b / 2]) {
+        const marker = new THREE.Mesh(supportGeo, supportMat);
+        marker.rotation.x = Math.PI / 2;
+        marker.position.set(x, y, 0);
+        marker.renderOrder = 13;
+        group.add(marker);
+      }
+    }
+  } else {
+    // 两端 / 桥墩是沿宽度方向的一条支承线，不再画成两个角点。
+    const xs = supportType === "ends" ? [-a / 2, a / 2] : supportPositions.map((p) => (Number(p) - 0.5) * a);
+    for (const x of xs) {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(8, b * 0.9, 7), supportMat);
+      bar.position.set(x, 0, 0);
+      bar.renderOrder = 13;
+      group.add(bar);
     }
   }
 
   const arrowLen = Math.min(90, Math.max(45, t * 1.25));
-  for (let i = 0; i < 5; i += 1) {
-    const x = a * (-0.22 + i * 0.11);
+  const loadXs = loadType === "uniform"
+    ? Array.from({ length: 9 }, (_, i) => a * (-0.4 + i * 0.1))
+    : Array.from({ length: 5 }, (_, i) => a * (-0.22 + i * 0.11));
+  const baseY = loadType === "offset" ? (Number(loadOffset[1]) || 0) * b : 0;
+  for (const x of loadXs) {
+    const centerX = loadType === "offset" ? (Number(loadOffset[0]) || 0) * a + x : x;
     const arrow = new THREE.ArrowHelper(
       new THREE.Vector3(0, 0, -1),
-      new THREE.Vector3(x, 0, t + arrowLen),
+      new THREE.Vector3(centerX, baseY, t + arrowLen),
       arrowLen,
       0xfb7185,
       arrowLen * 0.26,
@@ -617,6 +758,8 @@ async function openProcess() {
   el.processPanel.classList.remove("hidden");
   el.processPanel.removeAttribute("hidden");
   el.processBtn.classList.add("active");
+  populateBoundaryControls();
+  updateProcessVerification(lastReport);
   el.processSlider.max = String(meta.frames - 1);
   setProcessFrame(meta.frames - 1);
   attachBoundaryOverlay();
@@ -2200,6 +2343,14 @@ el.processSlider.addEventListener("input", (e) => {
   setProcessFrame(Number(e.target.value));
 });
 el.processPlay.addEventListener("click", toggleProcessPlayback);
+el.processSupport?.addEventListener("change", updateBoundaryLabels);
+el.processLoad?.addEventListener("change", updateBoundaryLabels);
+el.processOffsetX?.addEventListener("input", (e) => {
+  if (el.processOffsetXValue) el.processOffsetXValue.textContent = Number(e.target.value).toFixed(2);
+});
+el.processReoptimize?.addEventListener("click", () => {
+  reoptimizeBoundary().catch((err) => toast(`重算失败：${err.message || "未知错误"}`));
+});
 el.volumeBtn.addEventListener("click", () => {
   if (currentView === "volume") switchView("model");
   else showVolume(currentRunId);

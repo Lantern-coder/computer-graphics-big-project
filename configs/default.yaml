@@ -19,10 +19,12 @@ optimize:
   penal: 3.0
   filter_radius: 1.5
   deflection_target: 1.06   # 目标：挠度增幅不超过 6%，给验收线（10%）留余量
-  thickness_scale_max: 1.35
+  thickness_scale_max: 1.5
   mesh_threshold: 0.5       # 密度阈值，> 该值视为保留材料
   snapshot_every: 5         # 每 N 次迭代保存一帧密度快照，供前端过程回放
   export_mesh: true
+  min_feature_mm: 6         # 等值线形态学开运算的最小特征宽度（3D 打印细杆约束）
+  reanalysis_tolerance_pct: 15  # 等值线重建后二次校核的柔度误差容忍线
 
 # 按需整件 3D SIMP：默认粗网格，只有用户点击“整件 3D 优化”才运行
 optimize3d:
