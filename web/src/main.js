@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { toCreasedNormals } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { toCreasedNormals, mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
 const el = {
   status: document.getElementById("status"),
@@ -209,6 +209,9 @@ let sectionEnabled = false;
 let sectionRatio = 0.55;
 let sectionRange = null;
 let sectionAxis = "y";
+let sectionCapMesh = null;
+let sectionCapSource = null;
+let sectionCapKey = "";
 let stressField = null;
 let stressFieldLoading = null;
 
@@ -590,8 +593,270 @@ function applySectionToMaterials() {
   }
 }
 
+function disposeSectionCapMesh() {
+  if (sectionCapMesh) {
+    scene.remove(sectionCapMesh);
+    sectionCapMesh.geometry.dispose();
+    sectionCapMesh.material.dispose();
+    sectionCapMesh = null;
+  }
+  sectionCapSource = null;
+  sectionCapKey = "";
+}
+
+function ensureSectionCapMesh() {
+  if (sectionCapMesh) return sectionCapMesh;
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0x4f8aa8,
+    metalness: 0.18,
+    roughness: 0.5,
+    envMapIntensity: 0.7,
+    side: THREE.DoubleSide,
+  });
+  sectionCapMesh = new THREE.Mesh(new THREE.BufferGeometry(), mat);
+  sectionCapMesh.renderOrder = 2;
+  sectionCapMesh.visible = false;
+  sectionCapMesh.frustumCulled = false;
+  scene.add(sectionCapMesh);
+  return sectionCapMesh;
+}
+
+function sectionBasis() {
+  if (sectionAxis === "x") {
+    return {
+      origin: (cut) => new THREE.Vector3(cut, 0, 0),
+      u: new THREE.Vector3(0, 1, 0),
+      v: new THREE.Vector3(0, 0, -1),
+      n: new THREE.Vector3(-1, 0, 0),
+    };
+  }
+  return {
+    origin: (cut) => new THREE.Vector3(0, cut, 0),
+    u: new THREE.Vector3(0, 0, 1),
+    v: new THREE.Vector3(-1, 0, 0),
+    n: new THREE.Vector3(0, -1, 0),
+  };
+}
+
+function loopArea(loop) {
+  let sum = 0;
+  for (let i = 0, j = loop.length - 1; i < loop.length; j = i++) {
+    sum += loop[j][0] * loop[i][1] - loop[i][0] * loop[j][1];
+  }
+  return sum * 0.5;
+}
+
+function pointInLoop(point, loop) {
+  const [px, py] = point;
+  let inside = false;
+  for (let i = 0, j = loop.length - 1; i < loop.length; j = i++) {
+    const [xi, yi] = loop[i];
+    const [xj, yj] = loop[j];
+    if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+// 用三角形与剖切面的交线缝合出截面轮廓，再三角化；不依赖 stencil，切口是真实实心面。
+function buildSectionCapGeometry(cut) {
+  if (!currentMesh) return null;
+  const geo = currentMesh.geometry;
+  const pos = geo.getAttribute("position");
+  if (!pos) return null;
+  currentMesh.updateMatrixWorld(true);
+  const world = currentMesh.matrixWorld;
+  const basis = sectionBasis();
+  const hitEps = 1e-4;
+  const segments = [];
+  const index = geo.getIndex();
+  const triCount = index ? index.count / 3 : pos.count / 3;
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const c = new THREE.Vector3();
+
+  const addHit = (p, q, dp, dq, hits) => {
+    if (Math.abs(dp - dq) < 1e-9) return;
+    if (Math.abs(dp) < hitEps) hits.push(p.clone());
+    else if (Math.abs(dq) < hitEps) hits.push(q.clone());
+    else if (dp * dq < 0) hits.push(p.clone().lerp(q, dp / (dp - dq)));
+  };
+
+  for (let t = 0; t < triCount; t += 1) {
+    const ia = index ? index.getX(t * 3) : t * 3;
+    const ib = index ? index.getX(t * 3 + 1) : t * 3 + 1;
+    const ic = index ? index.getX(t * 3 + 2) : t * 3 + 2;
+    a.fromBufferAttribute(pos, ia).applyMatrix4(world);
+    b.fromBufferAttribute(pos, ib).applyMatrix4(world);
+    c.fromBufferAttribute(pos, ic).applyMatrix4(world);
+    const da = sectionPlane.distanceToPoint(a);
+    const db = sectionPlane.distanceToPoint(b);
+    const dc = sectionPlane.distanceToPoint(c);
+    if (Math.abs(da) < hitEps && Math.abs(db) < hitEps && Math.abs(dc) < hitEps) continue;
+    const hits = [];
+    addHit(a, b, da, db, hits);
+    addHit(b, c, db, dc, hits);
+    addHit(c, a, dc, da, hits);
+    const unique = [];
+    for (const p of hits) {
+      if (!unique.some((q) => q.distanceToSquared(p) < 1e-6)) unique.push(p);
+    }
+    if (unique.length < 2) continue;
+    let p0 = unique[0];
+    let p1 = unique[1];
+    let best = p0.distanceToSquared(p1);
+    for (let i = 0; i < unique.length; i += 1) {
+      for (let j = i + 1; j < unique.length; j += 1) {
+        const d = unique[i].distanceToSquared(unique[j]);
+        if (d > best) {
+          best = d;
+          p0 = unique[i];
+          p1 = unique[j];
+        }
+      }
+    }
+    if (best < 1e-6) continue;
+    segments.push({
+      a: { u: p0.dot(basis.u), v: p0.dot(basis.v) },
+      b: { u: p1.dot(basis.u), v: p1.dot(basis.v) },
+    });
+  }
+
+  if (!segments.length) return null;
+  const quantum = 1e-3;
+  const nodes = new Map();
+  const edges = [];
+  const keyOf = (p) => `${Math.round(p.u / quantum)},${Math.round(p.v / quantum)}`;
+  for (const seg of segments) {
+    const ka = keyOf(seg.a);
+    const kb = keyOf(seg.b);
+    if (ka === kb) continue;
+    let na = nodes.get(ka);
+    if (!na) {
+      na = { u: seg.a.u, v: seg.a.v, adj: [] };
+      nodes.set(ka, na);
+    }
+    let nb = nodes.get(kb);
+    if (!nb) {
+      nb = { u: seg.b.u, v: seg.b.v, adj: [] };
+      nodes.set(kb, nb);
+    }
+    const edge = { a: na, b: nb, used: false };
+    na.adj.push(edge);
+    nb.adj.push(edge);
+    edges.push(edge);
+  }
+
+  const loops = [];
+  for (const first of edges) {
+    if (first.used) continue;
+    const loop = [];
+    let edge = first;
+    let node = first.a;
+    let closed = false;
+    for (let guard = 0; guard <= edges.length && edge && !edge.used; guard += 1) {
+      edge.used = true;
+      loop.push([node.u, node.v]);
+      node = edge.a === node ? edge.b : edge.a;
+      if (node === first.a) {
+        closed = true;
+        break;
+      }
+      const next = node.adj.find((candidate) => !candidate.used);
+      if (!next) break;
+      edge = next;
+    }
+    if (closed && loop.length >= 3) {
+      const firstPoint = loop[0];
+      const lastPoint = loop[loop.length - 1];
+      if (Math.hypot(firstPoint[0] - lastPoint[0], firstPoint[1] - lastPoint[1]) < 0.01) loop.pop();
+      if (loop.length >= 3) loops.push(loop);
+    }
+  }
+  if (!loops.length) return null;
+
+  const areas = loops.map((loop) => loopArea(loop));
+  const infos = loops.map((loop, i) => {
+    let parent = -1;
+    let parentArea = Infinity;
+    for (let j = 0; j < loops.length; j += 1) {
+      if (i === j) continue;
+      const area = Math.abs(areas[j]);
+      if (area <= Math.abs(areas[i]) + 1e-4) continue;
+      if (area < parentArea && pointInLoop(loop[0], loops[j])) {
+        parent = j;
+        parentArea = area;
+      }
+    }
+    return { loop, parent };
+  });
+
+  const geoms = [];
+  for (let i = 0; i < infos.length; i += 1) {
+    if (infos[i].parent !== -1 || Math.abs(areas[i]) < 0.01) continue;
+    const shape = new THREE.Shape();
+    const points = infos[i].loop;
+    shape.moveTo(points[0][0], points[0][1]);
+    for (let k = 1; k < points.length; k += 1) shape.lineTo(points[k][0], points[k][1]);
+    shape.closePath();
+    for (let j = 0; j < infos.length; j += 1) {
+      if (infos[j].parent !== i) continue;
+      const holePoints = infos[j].loop;
+      const hole = new THREE.Path();
+      hole.moveTo(holePoints[0][0], holePoints[0][1]);
+      for (let k = 1; k < holePoints.length; k += 1) hole.lineTo(holePoints[k][0], holePoints[k][1]);
+      hole.closePath();
+      shape.holes.push(hole);
+    }
+    const part = new THREE.ShapeGeometry(shape);
+    const matrix = new THREE.Matrix4().makeBasis(basis.u, basis.v, basis.n);
+    matrix.setPosition(basis.origin(cut));
+    part.applyMatrix4(matrix);
+    geoms.push(part);
+  }
+  if (!geoms.length) return null;
+  const merged = mergeGeometries(geoms, false);
+  for (const part of geoms) part.dispose();
+  return merged;
+}
+
+function updateSectionCap() {
+  if (!sectionEnabled || !sectionRange || !currentMesh) {
+    if (sectionCapMesh) sectionCapMesh.visible = false;
+    return;
+  }
+  const cap = ensureSectionCapMesh();
+  const cut = sectionRange.min + (sectionRange.max - sectionRange.min) * sectionRatio;
+  const key = `${sectionAxis}:${cut.toFixed(4)}:${currentMesh.uuid}`;
+  const cutColor = currentView === "stress" || showingOptimized
+    ? 0x3f7f9e
+    : currentMaterial === "metal"
+      ? 0x7b8794
+      : currentMaterial === "resin"
+        ? 0x5d9fbd
+        : 0x8c7654;
+  cap.material.color.setHex(cutColor);
+  cap.material.needsUpdate = true;
+  if (sectionCapSource === currentMesh && sectionCapKey === key) {
+    cap.visible = true;
+    return;
+  }
+  const geometry = buildSectionCapGeometry(cut);
+  if (!geometry) {
+    cap.visible = false;
+    return;
+  }
+  cap.geometry.dispose();
+  cap.geometry = geometry;
+  cap.visible = true;
+  sectionCapSource = currentMesh;
+  sectionCapKey = key;
+}
+
 function updateSectionPlane() {
   if (!sectionEnabled || !sectionRange) {
+    if (sectionCapMesh) sectionCapMesh.visible = false;
     applySectionToMaterials();
     return;
   }
@@ -604,6 +869,7 @@ function updateSectionPlane() {
   }
   sectionPlane.constant = cut;
   applySectionToMaterials();
+  updateSectionCap();
 }
 
 function resetSectionRatioForMesh() {
@@ -628,7 +894,9 @@ function setSectionEnabled(on) {
   if (sectionEnabled) {
     refreshSectionRange();
     resetSectionRatioForMesh();
+    updateSectionCap();
   } else {
+    if (sectionCapMesh) sectionCapMesh.visible = false;
     applySectionToMaterials();
   }
 }
@@ -651,6 +919,7 @@ function loadStl(url, tint) {
       (geometry) => {
         disposeBoundaryOverlay();
         disposeGhostMesh();
+        disposeSectionCapMesh();
         if (currentMesh) {
           scene.remove(currentMesh);
           currentMesh.geometry.dispose();
@@ -1717,6 +1986,7 @@ function refreshMaterial() {
   if (!currentMesh) return;
   if (currentView === "stress") paintStressVertices(currentMesh);
   else showNormalMaterial();
+  updateSectionCap();
 }
 
 function downloadStl() {
@@ -2180,6 +2450,7 @@ function switchView(view) {
   if (isVolume) updateVolumeLegend();
   else if (view === "model" && (showing3d || showingOptimized)) updateOptimizedLegend();
   else updateLegend(lastReport);
+  updateSectionCap();
 }
 
 function showTab(view, runId) {
@@ -2431,6 +2702,7 @@ async function loadExisting(runId) {
       currentMesh.material.dispose();
       currentMesh = null;
     }
+    disposeSectionCapMesh();
     currentRunId = null;
     optimizedUrl = null;
     optimized3dUrl = null;
