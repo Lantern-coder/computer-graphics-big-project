@@ -3,6 +3,10 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { toCreasedNormals, mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 
 const el = {
   status: document.getElementById("status"),
@@ -59,6 +63,12 @@ const el = {
   sectionAxisLabel: document.getElementById("sectionAxisLabel"),
   sectionHint: document.getElementById("sectionHint"),
   sectionClose: document.getElementById("sectionClose"),
+  sectionScan: document.getElementById("sectionScan"),
+  blueprintBtn: document.getElementById("blueprintBtn"),
+  bloomBtn: document.getElementById("bloomBtn"),
+  stageInner: document.querySelector(".stage-inner"),
+  stressProbe: document.getElementById("stressProbe"),
+  stressProbeValue: document.getElementById("stressProbeValue"),
   processBtn: document.getElementById("processBtn"),
   processPanel: document.getElementById("processPanel"),
   processCanvas: document.getElementById("processCanvas"),
@@ -107,6 +117,16 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.92;
 renderer.localClippingEnabled = true;
 el.canvas.appendChild(renderer.domElement);
+
+const composer = new EffectComposer(renderer);
+const renderPass = new RenderPass(scene, camera);
+renderPass.clearColor = new THREE.Color(0x07101d);
+renderPass.clearAlpha = 1;
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.18, 0.22, 1.0);
+const outputPass = new OutputPass();
+composer.addPass(renderPass);
+composer.addPass(bloomPass);
+composer.addPass(outputPass);
 
 const pmrem = new THREE.PMREMGenerator(renderer);
 const roomEnvironment = new RoomEnvironment();
@@ -203,6 +223,14 @@ let currentView = "model";
 let wireframe = false;
 let currentTint = undefined;
 let viewState = { center: new THREE.Vector3(), dist: 1600, size: new THREE.Vector3(1000, 1000, 1000) };
+let blueprintMode = false;
+let blueprintReturnView = "model";
+let blueprintEdges = null;
+let bloomEnabled = false;
+let sectionScanning = false;
+let sectionScanRaf = 0;
+let sectionScanStarted = 0;
+let sectionScanPhase = 0;
 
 const sectionPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0);
 let sectionEnabled = false;
@@ -312,6 +340,86 @@ function showNormalMaterial() {
   currentMesh.material = meshMaterial(currentTint);
 }
 
+function disposeBlueprintEdges() {
+  if (!blueprintEdges) return;
+  blueprintEdges.removeFromParent();
+  blueprintEdges.geometry.dispose();
+  blueprintEdges.material.dispose();
+  blueprintEdges = null;
+}
+
+function applyBlueprintVisual() {
+  if (!currentMesh) return;
+  currentMesh.material.dispose();
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0xeaf7ff,
+    metalness: 0.02,
+    roughness: 0.86,
+    emissive: 0x0b2a42,
+    emissiveIntensity: 0.18,
+  });
+  mat.clippingPlanes = sectionEnabled ? [sectionPlane] : [];
+  mat.clipShadows = true;
+  currentMesh.material = mat;
+  if (blueprintEdges?.parent !== currentMesh) {
+    disposeBlueprintEdges();
+    const edgeMat = new THREE.LineBasicMaterial({
+      color: 0x22d3ee,
+      transparent: true,
+      opacity: 1,
+      toneMapped: false,
+    });
+    edgeMat.clippingPlanes = sectionEnabled ? [sectionPlane] : [];
+    edgeMat.polygonOffset = true;
+    edgeMat.polygonOffsetFactor = -1;
+    edgeMat.polygonOffsetUnits = -1;
+    blueprintEdges = new THREE.LineSegments(new THREE.EdgesGeometry(currentMesh.geometry, 18), edgeMat);
+    blueprintEdges.renderOrder = 1;
+    blueprintEdges.raycast = () => {};
+    currentMesh.add(blueprintEdges);
+  }
+  renderFrame();
+}
+
+function setBlueprintMode(on, restore = true) {
+  if (on && !currentMesh) {
+    toast("先生成或载入一个模型，再使用工程图模式");
+    return;
+  }
+  if (blueprintMode === Boolean(on)) return;
+  if (on && wireframe) {
+    wireframe = false;
+    el.wireBtn.classList.remove("active");
+  }
+  if (on && currentView !== "model") {
+    blueprintReturnView = currentView;
+    switchView("model");
+  }
+  blueprintMode = Boolean(on);
+  el.stageInner.classList.toggle("blueprint-mode", blueprintMode);
+  el.blueprintBtn.classList.toggle("active", blueprintMode);
+  if (blueprintMode) {
+    hideStressProbe();
+    applyBlueprintVisual();
+    return;
+  }
+  disposeBlueprintEdges();
+  if (!restore) {
+    showNormalMaterial();
+    renderFrame();
+    return;
+  }
+  if (blueprintReturnView === "stress" && stressViewGuardMessage() === "") {
+    blueprintReturnView = "model";
+    showTab("stress", currentRunId);
+    return;
+  }
+  blueprintReturnView = "model";
+  if (currentView === "stress" && stressFieldUsable()) applyStressColors(true);
+  else showNormalMaterial();
+  renderFrame();
+}
+
 /* ---- 应力表面着色：只使用 2.5D 面板真实相对 Mises 场，原模型不再绘制示意 ---- */
 const TURBO_STOPS = [
   [0.05, 0.02, 0.18],
@@ -366,7 +474,7 @@ async function ensureStressField(runId) {
     texture.flipY = false;
     texture.needsUpdate = true;
     if (stressField?.texture) stressField.texture.dispose();
-    stressField = { runId, meta, texture };
+    stressField = { runId, meta, texture, bytes, nx, ny };
     return stressField;
   })();
 
@@ -391,6 +499,50 @@ function stressFieldAvailable() {
 
 function stressFieldUsable() {
   return Boolean(stressField && showingOptimized && currentMesh && stressFieldAvailable());
+}
+
+const probeRaycaster = new THREE.Raycaster();
+const probePointer = new THREE.Vector2();
+const probeLocal = new THREE.Vector3();
+
+function hideStressProbe() {
+  if (el.stressProbe) el.stressProbe.classList.add("hidden");
+}
+
+function updateStressProbe(event) {
+  if (currentView !== "stress" || blueprintMode || !stressFieldUsable() || stressField?.runId !== currentRunId) {
+    hideStressProbe();
+    return;
+  }
+  const rect = renderer.domElement.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  probePointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+  probePointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+  probeRaycaster.setFromCamera(probePointer, camera);
+  const hits = probeRaycaster.intersectObject(currentMesh, false);
+  if (!hits.length) {
+    hideStressProbe();
+    return;
+  }
+  const domain = stressField.meta?.domain_mm;
+  if (!domain || domain.length !== 2) {
+    hideStressProbe();
+    return;
+  }
+  probeLocal.copy(hits[0].point);
+  currentMesh.worldToLocal(probeLocal);
+  const u = THREE.MathUtils.clamp(probeLocal.x / domain[0] + 0.5, 0, 0.999999);
+  const v = THREE.MathUtils.clamp(probeLocal.y / domain[1] + 0.5, 0, 0.999999);
+  const ix = Math.floor(u * stressField.nx);
+  const iy = Math.floor(v * stressField.ny);
+  const value = Math.round((stressField.bytes[iy * stressField.nx + ix] / 255) * 100);
+  if (el.stressProbe && el.stressProbeValue) {
+    const host = el.stageInner?.getBoundingClientRect();
+    el.stressProbeValue.textContent = `${value}%`;
+    el.stressProbe.style.left = `${event.clientX - (host?.left || 0)}px`;
+    el.stressProbe.style.top = `${event.clientY - (host?.top || 0)}px`;
+    el.stressProbe.classList.remove("hidden");
+  }
 }
 
 function stressViewGuardMessage() {
@@ -464,14 +616,30 @@ function paintStressVertices(mesh) {
 function applyStressColors(on) {
   if (!currentMesh) return;
   if (on && stressFieldUsable()) paintStressVertices(currentMesh);
-  else showNormalMaterial();
-  renderer.render(scene, camera);
+  else {
+    showNormalMaterial();
+    hideStressProbe();
+  }
+  renderFrame();
+}
+
+function renderFrame() {
+  if (bloomEnabled) composer.render();
+  else renderer.render(scene, camera);
+}
+
+function setBloomEnabled(on) {
+  bloomEnabled = Boolean(on);
+  el.bloomBtn.classList.toggle("active", bloomEnabled);
+  renderFrame();
 }
 
 function resize() {
   const w = el.canvas.clientWidth || 800;
   const h = el.canvas.clientHeight || 600;
   renderer.setSize(w, h, true);
+  composer.setPixelRatio(renderer.getPixelRatio());
+  composer.setSize(w, h);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
 }
@@ -483,7 +651,7 @@ if (window.ResizeObserver) {
 function tick() {
   requestAnimationFrame(tick);
   controls.update();
-  renderer.render(scene, camera);
+  renderFrame();
 }
 
 function frameObject(object) {
@@ -557,7 +725,10 @@ function refreshSectionRange() {
 function applySectionToMaterials() {
   for (const mesh of [currentMesh, ghostMesh]) {
     if (!mesh) continue;
-    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    const materials = Array.isArray(mesh.material) ? [...mesh.material] : [mesh.material];
+    for (const child of mesh.children || []) {
+      if (child.material) materials.push(child.material);
+    }
     for (const mat of materials) {
       if (!mat) continue;
       mat.clippingPlanes = sectionEnabled ? [sectionPlane] : [];
@@ -803,13 +974,15 @@ function updateSectionCap() {
   const cap = ensureSectionCapMesh();
   const cut = sectionRange.min + (sectionRange.max - sectionRange.min) * sectionRatio;
   const key = `${sectionAxis}:${cut.toFixed(4)}:${currentMesh.uuid}`;
-  const cutColor = currentView === "stress" || showingOptimized
-    ? 0x3f7f9e
-    : currentMaterial === "metal"
-      ? 0x7b8794
-      : currentMaterial === "resin"
-        ? 0x5d9fbd
-        : 0x8c7654;
+  const cutColor = blueprintMode
+    ? 0x0b3a4a
+    : currentView === "stress" || showingOptimized
+      ? 0x3f7f9e
+      : currentMaterial === "metal"
+        ? 0x7b8794
+        : currentMaterial === "resin"
+          ? 0x5d9fbd
+          : 0x8c7654;
   cap.material.color.setHex(cutColor);
   cap.material.needsUpdate = true;
   if (sectionCapSource === currentMesh && sectionCapKey === key) {
@@ -859,6 +1032,7 @@ function setSectionEnabled(on) {
     toast("先生成或载入一个模型，再使用剖切");
     return;
   }
+  if (!on) stopSectionScan();
   sectionEnabled = Boolean(on);
   el.sectionBtn.classList.toggle("active", sectionEnabled);
   if (el.sectionPanel) {
@@ -875,11 +1049,59 @@ function setSectionEnabled(on) {
   }
 }
 
+function stopSectionScan() {
+  sectionScanning = false;
+  if (sectionScanRaf) {
+    cancelAnimationFrame(sectionScanRaf);
+    sectionScanRaf = 0;
+  }
+  if (el.sectionScan) {
+    el.sectionScan.textContent = "自动扫描";
+    el.sectionScan.classList.remove("active");
+  }
+}
+
+function toggleSectionScan() {
+  if (sectionScanning) {
+    stopSectionScan();
+    return;
+  }
+  if (!sectionEnabled) setSectionEnabled(true);
+  if (!sectionEnabled) return;
+  sectionScanning = true;
+  sectionScanStarted = performance.now();
+  const panelMode = Boolean(showingOptimized && optimizedUrl?.includes("optimized_panel.stl"));
+  const scanMin = panelMode ? 0.55 : 0.06;
+  const scanMax = 0.94;
+  const scanCenter = (scanMin + scanMax) / 2;
+  const scanAmp = (scanMax - scanMin) / 2;
+  sectionScanPhase = Math.acos(
+    Math.max(-1, Math.min(1, (scanCenter - sectionRatio) / scanAmp)),
+  );
+  if (el.sectionScan) {
+    el.sectionScan.textContent = "停止扫描";
+    el.sectionScan.classList.add("active");
+  }
+  let lastTick = 0;
+  const step = (now) => {
+    if (!sectionScanning) return;
+    if (now - lastTick >= 40) {
+      lastTick = now;
+      const phase = sectionScanPhase + ((now - sectionScanStarted) / 1000) * (Math.PI * 2 / 5);
+      const ratio = scanCenter - scanAmp * Math.cos(phase);
+      setSectionRatio(ratio);
+    }
+    sectionScanRaf = requestAnimationFrame(step);
+  };
+  sectionScanRaf = requestAnimationFrame(step);
+}
+
 function setSectionRatio(value) {
   sectionRatio = Math.min(1, Math.max(0, Number(value) || 0));
   if (el.sectionSlider) el.sectionSlider.value = String(sectionRatio);
   if (el.sectionValue) el.sectionValue.textContent = `${Math.round(sectionRatio * 100)}%`;
   updateSectionPlane();
+  renderFrame();
 }
 
 function cacheBust(url) {
@@ -887,12 +1109,14 @@ function cacheBust(url) {
 }
 
 function loadStl(url, tint) {
+  stopSectionScan();
   return new Promise((resolve, reject) => {
     new STLLoader().load(
       url,
       (geometry) => {
         disposeBoundaryOverlay();
         disposeGhostMesh();
+        disposeBlueprintEdges();
         disposeSectionCapMesh();
         if (currentMesh) {
           scene.remove(currentMesh);
@@ -914,8 +1138,9 @@ function loadStl(url, tint) {
           refreshSectionRange();
           resetSectionRatioForMesh();
         }
-        renderer.render(scene, camera);
-        if (currentView === "stress") applyStressColors(true);
+        renderFrame();
+        if (blueprintMode) applyBlueprintVisual();
+        else if (currentView === "stress") applyStressColors(true);
         if (processOpen && showingOptimized) attachBoundaryOverlay();
         resolve(true);
       },
@@ -1285,19 +1510,17 @@ async function openProcess() {
   el.processSlider.max = String(meta.frames - 1);
   setProcessFrame(meta.frames - 1);
   attachBoundaryOverlay();
-  renderer.render(scene, camera);
+  renderFrame();
 }
 
 function closeProcess() {
   processOpen = false;
-  if (el.processPanel) {
-    el.processPanel.classList.add("hidden");
-    el.processPanel.setAttribute("hidden", "");
-  }
+  el.processPanel?.classList.add("hidden");
+  el.processPanel?.setAttribute("hidden", "");
   el.processBtn.classList.remove("active");
   stopProcessPlayback();
   disposeBoundaryOverlay();
-  renderer.render(scene, camera);
+  renderFrame();
 }
 
 function disposeGhostMesh() {
@@ -1971,7 +2194,8 @@ function renderModelBar() {
 
 function refreshMaterial() {
   if (!currentMesh) return;
-  if (currentView === "stress") applyStressColors(true);
+  if (blueprintMode) applyBlueprintVisual();
+  else if (currentView === "stress") applyStressColors(true);
   else showNormalMaterial();
   updateSectionCap();
 }
@@ -2457,6 +2681,9 @@ el.panel.addEventListener("change", (e) => {
 });
 
 function switchView(view) {
+  if (view !== "model" && blueprintMode) setBlueprintMode(false, false);
+  if (view !== "model") stopSectionScan();
+  if (view !== "stress") hideStressProbe();
   if (view !== "model" && processOpen) closeProcess();
   currentView = view;
   const isVolume = view === "volume";
@@ -2471,7 +2698,8 @@ function switchView(view) {
   if (ghostMesh) ghostMesh.visible = !isVolume && showing3d && !wireframe;
   if (volumeMesh) volumeMesh.visible = isVolume;
   if (volumeCage) volumeCage.visible = isVolume;
-  applyStressColors(view === "stress");
+  if (blueprintMode && view === "model") applyBlueprintVisual();
+  else applyStressColors(view === "stress");
   if (isVolume) updateVolumeLegend();
   else if (view === "model" && (showing3d || showingOptimized)) updateOptimizedLegend();
   else updateLegend();
@@ -2729,11 +2957,14 @@ async function loadExisting(runId) {
   if (report.status && report.status !== "ok") {
     const parse = report.parse || {};
     if (currentMesh) {
+      disposeBlueprintEdges();
       scene.remove(currentMesh);
       currentMesh.geometry.dispose();
       currentMesh.material.dispose();
       currentMesh = null;
     }
+    if (blueprintMode) setBlueprintMode(false);
+    stopSectionScan();
     disposeSectionCapMesh();
     currentRunId = null;
     optimizedUrl = null;
@@ -2973,7 +3204,15 @@ el.processReoptimize?.addEventListener("click", () => {
 });
 el.sectionBtn?.addEventListener("click", () => setSectionEnabled(!sectionEnabled));
 el.sectionClose?.addEventListener("click", () => setSectionEnabled(false));
-el.sectionSlider?.addEventListener("input", (e) => setSectionRatio(e.target.value));
+el.sectionSlider?.addEventListener("input", (e) => {
+  stopSectionScan();
+  setSectionRatio(e.target.value);
+});
+el.sectionScan?.addEventListener("click", toggleSectionScan);
+el.blueprintBtn?.addEventListener("click", () => setBlueprintMode(!blueprintMode));
+el.bloomBtn?.addEventListener("click", () => setBloomEnabled(!bloomEnabled));
+renderer.domElement.addEventListener("pointermove", updateStressProbe);
+renderer.domElement.addEventListener("pointerleave", hideStressProbe);
 el.volumeBtn.addEventListener("click", () => {
   if (currentView === "volume") switchView("model");
   else showVolume(currentRunId);
@@ -3020,6 +3259,10 @@ el.resetBtn.addEventListener("click", () => {
   }
 });
 el.wireBtn.addEventListener("click", () => {
+  if (blueprintMode) {
+    toast("工程图模式自带特征边线，退出后再切线框");
+    return;
+  }
   wireframe = !wireframe;
   if (currentMesh) currentMesh.material.wireframe = wireframe;
   if (ghostMesh) ghostMesh.visible = showing3d && !wireframe && currentView !== "volume";

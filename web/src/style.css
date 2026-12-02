@@ -464,8 +464,8 @@ svg polygon { fill: currentColor; stroke: none; }
 .process-legend .dot.domain { background: #22d3ee; box-shadow: 0 0 6px rgba(34, 211, 238, 0.8); }
 
 .section-panel {
-  position: absolute; right: 66px; bottom: calc(100% + 12px); z-index: 5;
-  width: 250px; padding: 10px 12px;
+  position: absolute; right: 18px; bottom: 80px; z-index: 5;
+  width: 250px; max-width: calc(100% - 20px); padding: 10px 12px;
   border-radius: 11px; border: 1px solid rgba(64, 94, 130, 0.9);
   background: rgba(8, 17, 31, 0.96);
   box-shadow: 0 12px 34px rgba(0, 0, 0, 0.34);
@@ -479,12 +479,43 @@ svg polygon { fill: currentColor; stroke: none; }
 .section-panel input[type="range"] { width: 100%; accent-color: #2dd4bf; cursor: pointer; }
 .section-panel output { text-align: right; color: #c7d5e8; font-variant-numeric: tabular-nums; }
 .section-panel p { margin: 7px 0 0; color: #7e93ad; font-size: 9.5px; line-height: 1.45; }
+.section-actions { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.section-actions button {
+  border: 1px solid rgba(45, 212, 191, 0.45); border-radius: 7px;
+  background: rgba(45, 212, 191, 0.1); color: #8ff4e5;
+  padding: 4px 8px; font-size: 10px; cursor: pointer; white-space: nowrap;
+}
+.section-actions button:hover { border-color: rgba(45, 212, 191, 0.8); color: #eafffb; }
+.section-actions button.active { background: rgba(45, 212, 191, 0.2); color: #ffffff; }
+.section-actions span { color: #7188a4; font-size: 9px; line-height: 1.35; }
+
+.stress-probe {
+  position: absolute; z-index: 6; transform: translate(-50%, -115%);
+  min-width: 92px; padding: 7px 9px 6px;
+  border-radius: 8px; border: 1px solid rgba(45, 212, 191, 0.5);
+  background: rgba(4, 13, 24, 0.92); backdrop-filter: blur(8px);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+  pointer-events: none; text-align: left;
+}
+.stress-probe b { display: block; color: #8ff4e5; font-size: 15px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.stress-probe small { display: block; margin-top: 2px; color: #8da5bf; font-size: 9px; white-space: nowrap; }
+.stress-probe.hidden { display: none; }
+
+.stage-inner.blueprint-mode {
+  border-color: rgba(86, 218, 255, 0.48);
+  background:
+    linear-gradient(rgba(70, 160, 210, 0.1) 1px, transparent 1px) 0 0 / 28px 28px,
+    linear-gradient(90deg, rgba(70, 160, 210, 0.1) 1px, transparent 1px) 0 0 / 28px 28px,
+    radial-gradient(800px 480px at 50% 40%, rgba(22, 74, 104, 0.55), transparent 68%),
+    linear-gradient(180deg, #061523, #030a13 75%);
+}
+.stage-inner.blueprint-mode .legend { display: none; }
 
 @media (max-width: 900px) {
   .process-panel { width: 196px; right: 10px; }
   .process-head span { display: none; }
   .process-legend { display: none; }
-  .section-panel { width: 200px; right: 0; bottom: calc(100% + 8px); }
+  .section-panel { width: 200px; right: 10px; bottom: 62px; }
 }
 
 .volume-panel {

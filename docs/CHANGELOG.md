@@ -13,6 +13,10 @@
 - **程序化木纹**：物体坐标 fbm + 域扭曲年轮，在 `color_fragment` 调 diffuse、`roughnessmap_fragment` 调粗糙度；STL 法线先 `computeVertexNormals` 再 `toCreasedNormals(34°)`
 - **剖切交互**：工具条“剖切”+ 高度/位置滑杆；高件水平切（默认顶面下 5 mm），扁平 2.5D 面板沿长度方向竖切；仅裁剪显示，不改变导出网格
 - **剖切实体封口**：用网格三角面与剖切面的交线缝合截面轮廓，再用 `ShapeGeometry` 三角化；按外轮廓/孔洞分类填充，切口不再透空
+- **剖切自动扫描**：`#sectionScan` 用 `requestAnimationFrame` 让 `sectionRatio` 往复移动；2.5D 面板限制在 55%–94% 区间，避免剖切到整块消失；手动滑杆、关闭剖切、切视图、加载新模型自动停止
+- **工程图 / 蓝图模式**：`#blueprintBtn` 切换 `blueprint-mode` 深蓝网格底、浅色实体与 `EdgesGeometry` 青色特征边线；边线材质同步 `clippingPlanes`，剖切时一起裁掉；无模型时只提示不进入
+- **悬停应力探针**：`Raycaster` 命中 2.5D 面板后 `worldToLocal`，按 `domain_mm` 与 `meta.shape=[ny,nx]` 采样 `stress_field.bin` 原始 uint8（`stressField.bytes`），浮层显示相对 Mises 百分比；无真实场、切视图、进入工程图时隐藏
+- **应力热区泛光**：接入 `EffectComposer / RenderPass / UnrealBloomPass / OutputPass`，低强度 Bloom 只让高亮热区轻微溢出；开启时用深色不透明底图，关闭恢复透明画布，`resize()` 同步 composer 尺寸
 - **已有模型一键补跑优化**：未优化 run 的工具条新增“运行拓扑优化”，复用 `/api/runs/{id}/reoptimize`，不重新解析提示词/重建几何；完成后自动切到 2.5D 面板
 
 ### 修复
@@ -24,6 +28,7 @@
 - `pytest` **92 条**全绿（新增 `test_stress_field.py` 3 条 + 完整装配应力文件断言）；`ruff check src tests` 通过
 - 桌 1200×600：`stress_field_shape=[40,80]`、`peak_relative≈0.399835`、`clip_relative≈0.086199`；质量 −31.8658%、挠度 +6.0%、二次校核 **1.709%** 通过
 - `npm run build` 通过；浏览器实测：真实应力云图呈四角→中心的 X 形高应力带与中心环状带；面板竖切可见内部拓扑且切口有实体封口；原模型水平切可见桌面切口；未优化 run 点“运行拓扑优化”后原地生成 2.5D 面板并自动切换；原模型点「应力云图」只弹提示、不再出现示意热斑；真实图例显示相对量而非伪 MPa
+- 2026-12-02 端到端补测（Chrome + Playwright 1280×960）：悬停面板中心探针 20%、高应力端部 100%；工程图模式显示网格/浅色实体/青色边线并在退出后回到应力视图；剖切自动扫描在面板模式限制 55%–94%，手动拖滑杆立即停止；泛光开启后按钮 active、背景转为深色且高亮区出现轻微光晕；控制台无报错
 
 ### 口径
 
