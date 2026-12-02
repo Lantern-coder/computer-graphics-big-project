@@ -129,6 +129,7 @@ configs/         默认配置、材料库、提示词版本
 - **PBR / IBL**：`RoomEnvironment` + `PMREMGenerator` 生成环境贴图，ACES Filmic tone mapping，优化件用低饱和蓝灰 tint，避免 IBL 下过曝。
 - **程序化木纹**：物体坐标上的 fbm 噪声 + 域扭曲年轮，在 `color_fragment` 调 diffuse、`roughnessmap_fragment` 调粗糙度；STL 先 `computeVertexNormals` 再用 `toCreasedNormals(34°)` 平滑折痕。
 - **剖切**：高件沿水平面切（默认在顶面下 5 mm，如桌面），扁平 2.5D 面板沿长度方向竖切；滑杆调位置，只影响显示，不改变导出网格；切口用三角面与剖切面交线实时生成实体封口截面。
+- **已有模型一键补跑优化**：对没有优化结果的已生成 run，工具条显示“运行拓扑优化”，直接调用 `/api/runs/{id}/reoptimize`，不重新解析提示词或重新生成几何；完成后自动载入新的 2.5D 面板。
 - **范围限制**：真实应力场只覆盖 2.5D 优化面板；原模型/旧 run 回退为“受力示意”；未做 3D 整件连续应力云图或几何倒角。
 
 ---

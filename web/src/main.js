@@ -1962,7 +1962,16 @@ function renderModelBar() {
   const after2dBtn = optimizedUrl
     ? `<button data-model="after2d" title="2.5D 拓扑优化面板（只展示优化后的桌面/座面零件）" class="${showingOptimized ? "active" : ""}">2.5D 面板</button>`
     : "";
-  const toggle = beforeBtn + after2dBtn;
+  const canOptimizeHere = Boolean(
+    lastReport?.status === "ok" &&
+      !optimizedUrl &&
+      lastParams &&
+      Object.keys(lastParams).length,
+  );
+  const optimizeHereBtn = canOptimizeHere
+    ? `<button data-optimize-run title="对当前已生成模型补跑 2.5D 拓扑优化，不重新解析提示词">运行拓扑优化</button>`
+    : "";
+  const toggle = beforeBtn + after2dBtn + optimizeHereBtn;
   const mats = Object.entries(MATERIALS)
     .map(([key, m]) => `<button data-material="${key}" class="${currentMaterial === key ? "active" : ""}">${m.label}</button>`)
     .join("");
@@ -1989,6 +1998,39 @@ function refreshMaterial() {
   updateSectionCap();
 }
 
+async function optimizeCurrentRun(btn) {
+  if (!currentRunId) return;
+  const runId = currentRunId;
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "优化中…";
+  try {
+    const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/reoptimize`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ boundary: {} }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+    await loadExisting(runId);
+    if (!optimizedUrl) throw new Error("优化完成，但没有找到优化面板文件");
+    if (!showingOptimized) {
+      showingOptimized = true;
+      await loadStl(cacheBust(optimizedUrl), 0x5a8fc4);
+    }
+    renderModelBar();
+    renderMetrics(lastReport);
+    switchView("model");
+    bubble("已在当前模型上补跑 2.5D 拓扑优化，并切换到优化面板。", "bot summary");
+  } catch (err) {
+    if (btn.isConnected) {
+      btn.disabled = false;
+      btn.textContent = label;
+    }
+    toast(`拓扑优化失败：${err.message || "未知错误"}`);
+  }
+}
+
 function downloadStl() {
   if (!currentRunId) {
     toast("先生成一条结构，再导出 STL");
@@ -2009,6 +2051,11 @@ function downloadStl() {
 }
 
 el.modelbar.addEventListener("click", async (e) => {
+  const optimizeRunBtn = e.target.closest("button[data-optimize-run]");
+  if (optimizeRunBtn) {
+    await optimizeCurrentRun(optimizeRunBtn);
+    return;
+  }
   const matBtn = e.target.closest("button[data-material]");
   if (matBtn) {
     const key = matBtn.dataset.material;

@@ -167,8 +167,8 @@ def get_run(run_id: str) -> dict:
 def reoptimize(run_id: str, req: ReoptimizeRequest) -> dict:
     """在已有模型上改边界/载荷并重跑 2.5D 优化，不重新生成几何。
 
-    2.5D 求解只需几秒，这里同步返回；前端可据此刷新当前 run，而不是
-    新建一个内容相同的 run。
+    也用于未优化 run 的一键补跑：参数与力学结果都从该 run 读取，
+    不需要重新解析提示词或勾选优化。
     """
     run_dir = RUNS_DIR / run_id
     report_path = run_dir / "report.json"

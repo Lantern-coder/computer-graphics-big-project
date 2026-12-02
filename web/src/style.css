@@ -362,6 +362,11 @@ svg polygon { fill: currentColor; stroke: none; }
 .modelbar .spacer { flex: 1 1 auto; }
 .modelbar .divider { width: 1px; height: 18px; background: #243853; margin: 0 3px; }
 .modelbar button[data-export] { color: #8ed8ff; border-color: #24506b; }
+.modelbar button[data-optimize-run] {
+  color: #7ff3e1; border-color: rgba(45, 212, 191, 0.65);
+  background: rgba(45, 212, 191, 0.1);
+}
+.modelbar button[data-optimize-run]:disabled { opacity: 0.55; cursor: wait; }
 
 .legend {
   position: absolute; left: 20px; bottom: 22px; z-index: 4;
