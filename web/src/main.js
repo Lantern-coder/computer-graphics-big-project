@@ -7,6 +7,8 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
+import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
+import { CSS2DObject, CSS2DRenderer } from "three/examples/jsm/renderers/CSS2DRenderer.js";
 
 const el = {
   status: document.getElementById("status"),
@@ -66,6 +68,18 @@ const el = {
   sectionScan: document.getElementById("sectionScan"),
   blueprintBtn: document.getElementById("blueprintBtn"),
   bloomBtn: document.getElementById("bloomBtn"),
+  envBtn: document.getElementById("envBtn"),
+  envPanel: document.getElementById("envPanel"),
+  envClose: document.getElementById("envClose"),
+  ssaoToggle: document.getElementById("ssaoToggle"),
+  blueprintSheet: document.getElementById("blueprintSheet"),
+  bpTitle: document.getElementById("bpTitle"),
+  bpNumber: document.getElementById("bpNumber"),
+  bpDims: document.getElementById("bpDims"),
+  bpScale: document.getElementById("bpScale"),
+  bpDate: document.getElementById("bpDate"),
+  bpScaleTrack: document.getElementById("bpScaleTrack"),
+  bpScaleText: document.getElementById("bpScaleText"),
   stageInner: document.querySelector(".stage-inner"),
   stressProbe: document.getElementById("stressProbe"),
   stressProbeValue: document.getElementById("stressProbeValue"),
@@ -106,6 +120,8 @@ scene.fog = new THREE.FogExp2(0x07101d, 0.00016);
 
 const camera = new THREE.PerspectiveCamera(42, 1, 1, 20000);
 camera.position.set(1600, 1200, 1600);
+const orthoCamera = new THREE.OrthographicCamera(-1000, 1000, 1000, -1000, 1, 20000);
+orthoCamera.position.copy(camera.position);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -118,15 +134,139 @@ renderer.toneMappingExposure = 0.92;
 renderer.localClippingEnabled = true;
 el.canvas.appendChild(renderer.domElement);
 
-const composer = new EffectComposer(renderer);
-const renderPass = new RenderPass(scene, camera);
-renderPass.clearColor = new THREE.Color(0x07101d);
-renderPass.clearAlpha = 1;
-const bloomPass = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.18, 0.22, 1.0);
-const outputPass = new OutputPass();
-composer.addPass(renderPass);
-composer.addPass(bloomPass);
-composer.addPass(outputPass);
+// 工程图尺寸标注使用 CSS2D，挂在与 WebGL 画布同一层级的独立 DOM 中。
+const labelRenderer = new CSS2DRenderer();
+labelRenderer.domElement.className = "blueprint-labels hidden";
+labelRenderer.domElement.setAttribute("aria-hidden", "true");
+el.stageInner.appendChild(labelRenderer.domElement);
+
+// 选择性泛光：独立黑色场景 + 独立画布，CSS screen 混合只叠加高应力光晕，
+// 因此不会把主画布的透明 alpha 变成不透明深色底。
+const bloomRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+bloomRenderer.setPixelRatio(1);
+bloomRenderer.setClearColor(0x000000, 1);
+bloomRenderer.outputColorSpace = THREE.SRGBColorSpace;
+bloomRenderer.toneMapping = THREE.NoToneMapping;
+bloomRenderer.localClippingEnabled = true;
+bloomRenderer.domElement.className = "bloom-canvas hidden";
+el.canvas.appendChild(bloomRenderer.domElement);
+
+const bloomScene = new THREE.Scene();
+const bloomTarget = new THREE.WebGLRenderTarget(1, 1, {
+  type: THREE.HalfFloatType,
+  samples: 4,
+});
+const bloomComposer = new EffectComposer(bloomRenderer, bloomTarget);
+bloomComposer.setPixelRatio(1);
+const bloomRenderPass = new RenderPass(bloomScene, camera);
+bloomRenderPass.clearColor = new THREE.Color(0x000000);
+bloomRenderPass.clearAlpha = 1;
+const selectiveBloomPass = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.34, 0.22, 0.5);
+const bloomOutputPass = new OutputPass();
+bloomComposer.addPass(bloomRenderPass);
+bloomComposer.addPass(selectiveBloomPass);
+bloomComposer.addPass(bloomOutputPass);
+
+// SSAO 使用独立的白色底画布，再用 CSS multiply 叠回主画布：
+// 白底相乘不改变画面，暗部只来自环境光遮蔽，透明背景仍然保留。
+// 这里用深度采样做轻量 SSAO（接触阴影），避免额外 normal pass 遮挡关系不稳的问题。
+const aoRenderer = new THREE.WebGLRenderer({ antialias: false, alpha: false });
+aoRenderer.setPixelRatio(1);
+aoRenderer.setClearColor(0xffffff, 1);
+aoRenderer.outputColorSpace = THREE.SRGBColorSpace;
+aoRenderer.domElement.className = "ssao-canvas hidden";
+el.canvas.appendChild(aoRenderer.domElement);
+
+const aoDepthTexture = new THREE.DepthTexture(1, 1, THREE.UnsignedIntType);
+aoDepthTexture.format = THREE.DepthFormat;
+const aoDepthTarget = new THREE.WebGLRenderTarget(1, 1, {
+  type: THREE.HalfFloatType,
+  depthTexture: aoDepthTexture,
+});
+const aoScene = new THREE.Scene();
+const aoDepthMaterial = new THREE.MeshDepthMaterial();
+aoDepthMaterial.side = THREE.DoubleSide;
+const aoQuadMaterial = new THREE.ShaderMaterial({
+  uniforms: {
+    tDepth: { value: aoDepthTexture },
+    resolution: { value: new THREE.Vector2(1, 1) },
+    cameraNear: { value: 1 },
+    cameraFar: { value: 20000 },
+    strength: { value: 0.95 },
+    bias: { value: 0.0007 },
+    range: { value: 0.06 },
+    radius: { value: 8.0 },
+  },
+  vertexShader: `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = vec4(position.xy, 0.0, 1.0);
+    }
+  `,
+  fragmentShader: `
+    #include <packing>
+    uniform sampler2D tDepth;
+    uniform vec2 resolution;
+    uniform float cameraNear;
+    uniform float cameraFar;
+    uniform float strength;
+    uniform float bias;
+    uniform float range;
+    uniform float radius;
+    varying vec2 vUv;
+
+    float linearDepth(vec2 uv) {
+      float depth = texture2D(tDepth, uv).x;
+      float viewZ = perspectiveDepthToViewZ(depth, cameraNear, cameraFar);
+      return viewZToOrthographicDepth(viewZ, cameraNear, cameraFar);
+    }
+
+    void main() {
+      float depth = texture2D(tDepth, vUv).x;
+      vec2 texel = 1.0 / resolution;
+      if (depth >= 0.99999) {
+        // 背景像素：只有半径内出现模型时，才给出一圈很轻的接触阴影，
+        // 让物体与地面/舞台交界处有落地感，同时白底仍可被 multiply 保留透明背景。
+        float nearest = 1.0;
+        for (int i = 0; i < 8; i++) {
+          float angle = float(i) * 0.785398;
+          vec2 dir = vec2(cos(angle), sin(angle));
+          for (int r = 1; r <= 3; r++) {
+            vec2 uv = clamp(vUv + dir * texel * radius * float(r), 0.001, 0.999);
+            nearest = min(nearest, linearDepth(uv));
+          }
+        }
+        float contact = smoothstep(0.45, 0.92, nearest);
+        gl_FragColor = vec4(vec3(1.0 - contact * 0.32), 1.0);
+        return;
+      }
+      float center = linearDepth(vUv);
+      float occlusion = 0.0;
+      for (int i = 0; i < 8; i++) {
+        float angle = float(i) * 0.785398;
+        vec2 dir = vec2(cos(angle), sin(angle));
+        for (int r = 1; r <= 3; r++) {
+          vec2 uv = clamp(vUv + dir * texel * radius * float(r), 0.001, 0.999);
+          float sampleLinear = linearDepth(uv);
+          float diff = center - sampleLinear;
+          if (diff > bias && diff < range) {
+            occlusion += smoothstep(bias, bias + range * 0.5, diff);
+          }
+        }
+      }
+      float ao = clamp(1.0 - (occlusion / 24.0) * strength, 0.25, 1.0);
+      gl_FragColor = vec4(vec3(ao), 1.0);
+    }
+  `,
+  depthTest: false,
+  depthWrite: false,
+});
+const aoQuad = new FullScreenQuad(aoQuadMaterial);
+
+let aoMesh = null;
+let bloomGlowMesh = null;
+let ssaoEnabled = true;
 
 const pmrem = new THREE.PMREMGenerator(renderer);
 const roomEnvironment = new RoomEnvironment();
@@ -146,8 +286,56 @@ controls.minDistance = 300;
 controls.maxDistance = 12000;
 controls.autoRotateSpeed = 0.75;
 
-scene.add(new THREE.AmbientLight(0xffffff, 0.24));
-scene.add(new THREE.HemisphereLight(0xcfe0ff, 0x101827, 0.38));
+function activeCamera() {
+  return blueprintMode ? orthoCamera : camera;
+}
+
+function syncOrthoCamera() {
+  const aspect = camera.aspect || 1;
+  const distance = camera.position.distanceTo(controls.target);
+  const height = 2 * Math.max(1, distance) * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+  orthoCamera.left = (-height * aspect) / 2;
+  orthoCamera.right = (height * aspect) / 2;
+  orthoCamera.top = height / 2;
+  orthoCamera.bottom = -height / 2;
+  orthoCamera.near = 0.1;
+  orthoCamera.far = 20000;
+  orthoCamera.position.copy(camera.position);
+  orthoCamera.quaternion.copy(camera.quaternion);
+  orthoCamera.updateProjectionMatrix();
+  orthoCamera.updateMatrixWorld(true);
+  return height;
+}
+
+function applyLightPreset(name, notify = false) {
+  const preset = LIGHT_PRESETS[name] || LIGHT_PRESETS.studio;
+  currentLightPreset = LIGHT_PRESETS[name] ? name : "studio";
+  scene.environmentIntensity = preset.env;
+  ambient.intensity = preset.ambient;
+  hemi.intensity = preset.hemi;
+  sun.intensity = preset.sun;
+  sun.color.setHex(preset.sunColor);
+  sun.shadow.radius = preset.shadowRadius;
+  fill.intensity = preset.fill;
+  fill.color.setHex(preset.fillColor);
+  rim.intensity = preset.rim;
+  rim.color.setHex(preset.rimColor);
+  renderer.toneMappingExposure = preset.exposure;
+  scene.fog.color.setHex(preset.fog);
+  if (ground?.material) ground.material.opacity = preset.shadow;
+  el.stageInner.classList.remove("light-overcast", "light-warm");
+  if (preset.className) el.stageInner.classList.add(preset.className);
+  el.envPanel?.querySelectorAll("[data-env]").forEach((button) => {
+    button.classList.toggle("active", button.dataset.env === currentLightPreset);
+  });
+  if (notify) toast(`环境光：${name === "overcast" ? "阴天" : name === "warm" ? "暖光" : "工作室"}`);
+  renderFrame();
+}
+
+const ambient = new THREE.AmbientLight(0xffffff, 0.24);
+scene.add(ambient);
+const hemi = new THREE.HemisphereLight(0xcfe0ff, 0x101827, 0.38);
+scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffffff, 1.35);
 sun.position.set(1200, 2400, 900);
 sun.castShadow = true;
@@ -159,6 +347,7 @@ sun.shadow.camera.right = 2600;
 sun.shadow.camera.top = 2600;
 sun.shadow.camera.bottom = -2600;
 sun.shadow.bias = -0.0005;
+sun.shadow.radius = 2;
 scene.add(sun);
 const fill = new THREE.DirectionalLight(0x9fb6ff, 0.45);
 fill.position.set(-1200, 800, -900);
@@ -166,6 +355,25 @@ scene.add(fill);
 const rim = new THREE.DirectionalLight(0x5eead4, 0.22);
 rim.position.set(-800, 400, 1600);
 scene.add(rim);
+
+const LIGHT_PRESETS = {
+  studio: {
+    env: 0.5, ambient: 0.24, hemi: 0.38, sun: 1.35, fill: 0.45, rim: 0.22,
+    sunColor: 0xffffff, fillColor: 0x9fb6ff, rimColor: 0x5eead4, exposure: 0.92,
+    shadow: 0.32, shadowRadius: 2, fog: 0x07101d, className: "",
+  },
+  overcast: {
+    env: 0.72, ambient: 0.5, hemi: 0.58, sun: 0.62, fill: 0.58, rim: 0.08,
+    sunColor: 0xdbe8f3, fillColor: 0x9db9d8, rimColor: 0x93aebf, exposure: 1.02,
+    shadow: 0.22, shadowRadius: 5, fog: 0x111a26, className: "light-overcast",
+  },
+  warm: {
+    env: 0.46, ambient: 0.3, hemi: 0.3, sun: 1.22, fill: 0.34, rim: 0.16,
+    sunColor: 0xffcf99, fillColor: 0xff9f6b, rimColor: 0xffe0b2, exposure: 0.95,
+    shadow: 0.36, shadowRadius: 3, fog: 0x15100d, className: "light-warm",
+  },
+};
+let currentLightPreset = "studio";
 
 const grid = new THREE.GridHelper(4000, 24, 0x2a3d5c, 0x17263c);
 grid.material.opacity = 0.55;
@@ -180,6 +388,39 @@ ground.rotation.x = -Math.PI / 2;
 ground.position.y = -0.5;
 ground.receiveShadow = true;
 scene.add(ground);
+
+function makeContactShadowTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d");
+  const gradient = ctx.createRadialGradient(128, 128, 10, 128, 128, 124);
+  gradient.addColorStop(0, "rgba(0, 0, 0, 0.72)");
+  gradient.addColorStop(0.45, "rgba(0, 0, 0, 0.32)");
+  gradient.addColorStop(1, "rgba(0, 0, 0, 0)");
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, 256, 256);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+const contactShadow = new THREE.Mesh(
+  new THREE.PlaneGeometry(1, 1),
+  new THREE.MeshBasicMaterial({
+    map: makeContactShadowTexture(),
+    transparent: true,
+    opacity: 0.5,
+    depthWrite: false,
+    toneMapped: false,
+  }),
+);
+contactShadow.rotation.x = -Math.PI / 2;
+contactShadow.position.y = -0.4;
+contactShadow.raycast = () => {};
+contactShadow.renderOrder = 1;
+contactShadow.visible = false;
+scene.add(contactShadow);
 
 let currentMesh = null;
 let ghostMesh = null;
@@ -226,7 +467,11 @@ let viewState = { center: new THREE.Vector3(), dist: 1600, size: new THREE.Vecto
 let blueprintMode = false;
 let blueprintReturnView = "model";
 let blueprintEdges = null;
+let blueprintDimGroup = null;
+let blueprintHiddenEdges = null;
+let blueprintCenterLines = null;
 let bloomEnabled = false;
+let bloomGlowKey = "";
 let sectionScanning = false;
 let sectionScanRaf = 0;
 let sectionScanStarted = 0;
@@ -340,12 +585,201 @@ function showNormalMaterial() {
   currentMesh.material = meshMaterial(currentTint);
 }
 
+function disposeBlueprintAnnotations() {
+  for (const obj of [blueprintHiddenEdges, blueprintCenterLines, blueprintDimGroup]) {
+    if (!obj) continue;
+    obj.removeFromParent();
+    obj.traverse((node) => {
+      if (node.isCSS2DObject) node.element?.remove();
+      if (node.geometry) node.geometry.dispose();
+      if (node.material) node.material.dispose();
+    });
+  }
+  blueprintHiddenEdges = null;
+  blueprintCenterLines = null;
+  blueprintDimGroup = null;
+  if (labelRenderer?.domElement) labelRenderer.domElement.classList.add("hidden");
+  if (el.blueprintSheet) {
+    el.blueprintSheet.classList.add("hidden");
+    el.blueprintSheet.setAttribute("hidden", "");
+    el.blueprintSheet.setAttribute("aria-hidden", "true");
+  }
+}
+
 function disposeBlueprintEdges() {
-  if (!blueprintEdges) return;
-  blueprintEdges.removeFromParent();
-  blueprintEdges.geometry.dispose();
-  blueprintEdges.material.dispose();
-  blueprintEdges = null;
+  if (blueprintEdges) {
+    blueprintEdges.removeFromParent();
+    blueprintEdges.geometry.dispose();
+    blueprintEdges.material.dispose();
+    blueprintEdges = null;
+  }
+  disposeBlueprintAnnotations();
+}
+
+function blueprintLineMaterial(color, opacity = 0.9, dashed = false) {
+  const mat = dashed
+    ? new THREE.LineDashedMaterial({
+      color, transparent: true, opacity, toneMapped: false,
+      dashSize: 12, gapSize: 7, depthTest: false, depthWrite: false,
+    })
+    : new THREE.LineBasicMaterial({
+      color, transparent: true, opacity, toneMapped: false,
+      depthTest: false, depthWrite: false,
+    });
+  mat.clippingPlanes = sectionEnabled ? [sectionPlane] : [];
+  mat.clipShadows = true;
+  return mat;
+}
+
+function addBlueprintLine(group, points, material) {
+  const geometry = new THREE.BufferGeometry().setFromPoints(points);
+  const line = new THREE.Line(geometry, material);
+  line.renderOrder = 3;
+  line.raycast = () => {};
+  group.add(line);
+  return line;
+}
+
+function addDimensionLabel(group, position, text) {
+  const node = document.createElement("div");
+  node.className = "blueprint-dim-label";
+  node.textContent = text;
+  const label = new CSS2DObject(node);
+  label.position.copy(position);
+  group.add(label);
+}
+
+function buildBlueprintAnnotations() {
+  if (!currentMesh) return;
+  disposeBlueprintAnnotations();
+  currentMesh.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(currentMesh);
+  if (box.isEmpty()) return;
+  const min = box.min;
+  const max = box.max;
+  const center = box.getCenter(new THREE.Vector3());
+  const size = box.getSize(new THREE.Vector3());
+  const pad = Math.max(24, Math.max(size.x, size.z, size.y) * 0.05);
+  const group = new THREE.Group();
+  group.name = "blueprint-dimensions";
+  scene.add(group);
+  blueprintDimGroup = group;
+
+  const dimMat = blueprintLineMaterial(0x93c5fd, 0.82);
+  const tickMat = blueprintLineMaterial(0x93c5fd, 0.62);
+  const widthY = min.y - pad;
+  const frontZ = max.z + pad;
+  const rightX = max.x + pad;
+
+  // 长度尺寸：沿 X，置于模型前下方
+  addBlueprintLine(group, [
+    new THREE.Vector3(min.x, widthY, frontZ),
+    new THREE.Vector3(max.x, widthY, frontZ),
+  ], dimMat);
+  addBlueprintLine(group, [
+    new THREE.Vector3(min.x, widthY - pad * 0.28, frontZ),
+    new THREE.Vector3(min.x, widthY + pad * 0.28, frontZ),
+  ], tickMat);
+  addBlueprintLine(group, [
+    new THREE.Vector3(max.x, widthY - pad * 0.28, frontZ),
+    new THREE.Vector3(max.x, widthY + pad * 0.28, frontZ),
+  ], tickMat);
+  addDimensionLabel(group, new THREE.Vector3(center.x, widthY - pad * 0.42, frontZ), `L ${Math.round(size.x)} mm`);
+
+  // 深度尺寸：沿 Z，置于模型右下方
+  addBlueprintLine(group, [
+    new THREE.Vector3(rightX, widthY, min.z),
+    new THREE.Vector3(rightX, widthY, max.z),
+  ], dimMat);
+  addBlueprintLine(group, [
+    new THREE.Vector3(rightX - pad * 0.28, widthY, min.z),
+    new THREE.Vector3(rightX + pad * 0.28, widthY, min.z),
+  ], tickMat);
+  addBlueprintLine(group, [
+    new THREE.Vector3(rightX - pad * 0.28, widthY, max.z),
+    new THREE.Vector3(rightX + pad * 0.28, widthY, max.z),
+  ], tickMat);
+  addDimensionLabel(group, new THREE.Vector3(rightX + pad * 0.36, widthY - pad * 0.42, center.z), `D ${Math.round(size.z)} mm`);
+
+  // 高度尺寸：沿 Y，置于模型右前方
+  addBlueprintLine(group, [
+    new THREE.Vector3(rightX, min.y, frontZ),
+    new THREE.Vector3(rightX, max.y, frontZ),
+  ], dimMat);
+  addBlueprintLine(group, [
+    new THREE.Vector3(rightX - pad * 0.28, min.y, frontZ),
+    new THREE.Vector3(rightX + pad * 0.28, min.y, frontZ),
+  ], tickMat);
+  addBlueprintLine(group, [
+    new THREE.Vector3(rightX - pad * 0.28, max.y, frontZ),
+    new THREE.Vector3(rightX + pad * 0.28, max.y, frontZ),
+  ], tickMat);
+  addDimensionLabel(group, new THREE.Vector3(rightX + pad * 0.32, center.y, frontZ + pad * 0.3), `H ${Math.round(size.y)} mm`);
+
+  // 隐藏线：把边线做虚线并关闭深度测试，形成技术图里穿透表面的虚线层。
+  const hiddenGeo = new THREE.EdgesGeometry(currentMesh.geometry, 18);
+  hiddenGeo.applyMatrix4(currentMesh.matrixWorld);
+  blueprintHiddenEdges = new THREE.LineSegments(hiddenGeo, blueprintLineMaterial(0x7dd3fc, 0.2, true));
+  blueprintHiddenEdges.computeLineDistances();
+  blueprintHiddenEdges.renderOrder = 2;
+  blueprintHiddenEdges.raycast = () => {};
+  scene.add(blueprintHiddenEdges);
+
+  // 中心线：顶面中心十字，点划线用短虚线近似。
+  const topY = max.y + Math.max(2, pad * 0.08);
+  const halfX = size.x / 2 + pad;
+  const halfZ = size.z / 2 + pad;
+  blueprintCenterLines = new THREE.Group();
+  const centerMat = blueprintLineMaterial(0x67e8f9, 0.55, true);
+  const crossX = addBlueprintLine(blueprintCenterLines, [
+    new THREE.Vector3(center.x - halfX, topY, center.z),
+    new THREE.Vector3(center.x + halfX, topY, center.z),
+  ], centerMat);
+  const crossZ = addBlueprintLine(blueprintCenterLines, [
+    new THREE.Vector3(center.x, topY, center.z - halfZ),
+    new THREE.Vector3(center.x, topY, center.z + halfZ),
+  ], centerMat);
+  crossX.computeLineDistances();
+  crossZ.computeLineDistances();
+  blueprintCenterLines.renderOrder = 4;
+  scene.add(blueprintCenterLines);
+
+  labelRenderer.domElement.classList.remove("hidden");
+  renderFrame();
+}
+
+function updateBlueprintSheet() {
+  if (!blueprintMode || !currentMesh) return;
+  if (el.blueprintSheet) {
+    el.blueprintSheet.classList.remove("hidden");
+    el.blueprintSheet.removeAttribute("hidden");
+    el.blueprintSheet.setAttribute("aria-hidden", "false");
+  }
+  const box = new THREE.Box3().setFromObject(currentMesh);
+  if (box.isEmpty()) return;
+  const size = box.getSize(new THREE.Vector3());
+  const stageWidth = el.canvas.clientWidth || 1;
+  const orthoWidth = Math.max(1, orthoCamera.right - orthoCamera.left);
+  const pxPerMm = stageWidth / orthoWidth;
+  const scaleTarget = 118;
+  const niceScales = [25, 50, 100, 200, 300, 500, 1000, 2000];
+  const nice = niceScales.reduce((best, candidate) => (
+    Math.abs(candidate * pxPerMm - scaleTarget) < Math.abs(best * pxPerMm - scaleTarget)
+      ? candidate
+      : best
+  ), niceScales[0]);
+  if (el.bpScaleTrack) {
+    el.bpScaleTrack.style.flex = `0 0 ${Math.min(170, Math.max(42, nice * pxPerMm))}px`;
+  }
+  if (el.bpScaleText) el.bpScaleText.textContent = `${nice} mm`;
+  if (el.bpScale) el.bpScale.textContent = `1 : ${Math.max(1, Math.round(1 / Math.max(pxPerMm, 0.0001)))}`;
+  if (el.bpDims) el.bpDims.textContent = `${Math.round(size.x)} × ${Math.round(size.z)} × ${Math.round(size.y)}`;
+  if (el.bpTitle) el.bpTitle.textContent = showingOptimized ? "2.5D 面板 · 拓扑优化" : "承重结构 · 原模型";
+  if (el.bpNumber) {
+    const number = String(currentRunId || "WF").replace(/[^0-9A-Za-z]/g, "").slice(-10) || "WF";
+    el.bpNumber.textContent = `WF-${number}`;
+  }
+  if (el.bpDate) el.bpDate.textContent = new Date().toISOString().slice(0, 10);
 }
 
 function applyBlueprintVisual() {
@@ -362,7 +796,6 @@ function applyBlueprintVisual() {
   mat.clipShadows = true;
   currentMesh.material = mat;
   if (blueprintEdges?.parent !== currentMesh) {
-    disposeBlueprintEdges();
     const edgeMat = new THREE.LineBasicMaterial({
       color: 0x22d3ee,
       transparent: true,
@@ -378,6 +811,8 @@ function applyBlueprintVisual() {
     blueprintEdges.raycast = () => {};
     currentMesh.add(blueprintEdges);
   }
+  buildBlueprintAnnotations();
+  updateBlueprintSheet();
   renderFrame();
 }
 
@@ -400,6 +835,7 @@ function setBlueprintMode(on, restore = true) {
   el.blueprintBtn.classList.toggle("active", blueprintMode);
   if (blueprintMode) {
     hideStressProbe();
+    syncOrthoCamera();
     applyBlueprintVisual();
     return;
   }
@@ -620,28 +1056,228 @@ function applyStressColors(on) {
     showNormalMaterial();
     hideStressProbe();
   }
+  refreshSelectiveBloom();
   renderFrame();
 }
 
-function renderFrame() {
-  if (bloomEnabled) composer.render();
-  else renderer.render(scene, camera);
+function stressAtLocal(x, y) {
+  if (!stressField || !stressField.bytes) return 0;
+  const domain = stressField.meta?.domain_mm;
+  if (!domain || domain.length !== 2) return 0;
+  const u = THREE.MathUtils.clamp(x / domain[0] + 0.5, 0, 0.999999);
+  const v = THREE.MathUtils.clamp(y / domain[1] + 0.5, 0, 0.999999);
+  const ix = Math.floor(u * stressField.nx);
+  const iy = Math.floor(v * stressField.ny);
+  return stressField.bytes[iy * stressField.nx + ix] / 255;
+}
+
+function disposeBloomGlow() {
+  if (!bloomGlowMesh) return;
+  bloomGlowMesh.removeFromParent();
+  bloomGlowMesh.geometry.dispose();
+  bloomGlowMesh.material.dispose();
+  bloomGlowMesh = null;
+  bloomGlowKey = "";
+  if (bloomRenderer?.domElement) bloomRenderer.domElement.classList.add("hidden");
+}
+
+function buildBloomGlow() {
+  if (!currentMesh || !stressFieldUsable()) return false;
+  disposeBloomGlow();
+  const geometry = currentMesh.geometry;
+  const position = geometry.getAttribute("position");
+  if (!position) return false;
+  const normal = geometry.getAttribute("normal");
+  const index = geometry.index;
+  const triangleCount = index ? index.count / 3 : position.count / 3;
+  const positions = [];
+  const normals = [];
+  const colors = [];
+  const threshold = 0.84;
+  const ids = [0, 0, 0];
+  for (let tri = 0; tri < triangleCount; tri += 1) {
+    for (let k = 0; k < 3; k += 1) ids[k] = index ? index.getX(tri * 3 + k) : tri * 3 + k;
+    const values = ids.map((id) => stressAtLocal(position.getX(id), position.getY(id)));
+    const value = (values[0] + values[1] + values[2]) / 3;
+    if (value < threshold) continue;
+    const color = turboColor(value);
+    color.multiplyScalar(1.12);
+    for (const id of ids) {
+      positions.push(position.getX(id), position.getY(id), position.getZ(id));
+      if (normal) normals.push(normal.getX(id), normal.getY(id), normal.getZ(id));
+      colors.push(color.r, color.g, color.b);
+    }
+  }
+  if (!positions.length) {
+    bloomRenderer.domElement.classList.add("hidden");
+    return false;
+  }
+  const glowGeo = new THREE.BufferGeometry();
+  glowGeo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  if (normals.length) glowGeo.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+  glowGeo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  const mat = new THREE.MeshBasicMaterial({
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.48,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false,
+    side: THREE.DoubleSide,
+  });
+  mat.clippingPlanes = sectionEnabled ? [sectionPlane] : [];
+  mat.clipShadows = true;
+  bloomGlowMesh = new THREE.Mesh(glowGeo, mat);
+  bloomGlowMesh.matrixAutoUpdate = false;
+  bloomGlowMesh.frustumCulled = false;
+  bloomGlowMesh.raycast = () => {};
+  bloomGlowMesh.renderOrder = 1;
+  bloomScene.add(bloomGlowMesh);
+  bloomGlowKey = `${currentRunId || ""}|${stressField?.runId || ""}|${geometry.uuid}`;
+  return true;
+}
+
+function refreshSelectiveBloom() {
+  const active = bloomEnabled && currentView === "stress" && !blueprintMode && stressFieldUsable();
+  if (!active) {
+    if (bloomRenderer?.domElement) bloomRenderer.domElement.classList.add("hidden");
+    return false;
+  }
+  const key = `${currentRunId || ""}|${stressField?.runId || ""}|${currentMesh?.geometry?.uuid || ""}`;
+  if (!bloomGlowMesh || bloomGlowKey !== key) buildBloomGlow();
+  const visible = Boolean(bloomGlowMesh);
+  bloomRenderer.domElement.classList.toggle("hidden", !visible);
+  return visible;
 }
 
 function setBloomEnabled(on) {
+  if (on && (!stressFieldUsable() || currentView !== "stress")) {
+    toast("泛光只作用于真实应力场：先运行 2.5D 拓扑优化并切到应力云图");
+    return;
+  }
   bloomEnabled = Boolean(on);
   el.bloomBtn.classList.toggle("active", bloomEnabled);
+  refreshSelectiveBloom();
   renderFrame();
+}
+
+function renderBloomOverlay(cameraForFrame) {
+  if (!bloomEnabled || !refreshSelectiveBloom()) return;
+  if (!currentMesh) return;
+  currentMesh.updateMatrixWorld(true);
+  bloomGlowMesh.matrix.copy(currentMesh.matrixWorld);
+  bloomGlowMesh.matrixWorldNeedsUpdate = true;
+  bloomGlowMesh.material.clippingPlanes = sectionEnabled ? [sectionPlane] : [];
+  bloomRenderPass.camera = cameraForFrame;
+  bloomComposer.render();
+}
+
+function disposeSSAOMesh() {
+  if (!aoMesh) return;
+  aoMesh.removeFromParent();
+  aoMesh.material.dispose();
+  aoMesh = null;
+}
+
+function syncSSAOMesh() {
+  if (!ssaoEnabled || blueprintMode || !currentMesh || !currentMesh.visible) {
+    if (aoRenderer?.domElement) aoRenderer.domElement.classList.add("hidden");
+    return false;
+  }
+  if (!aoMesh || aoMesh.geometry !== currentMesh.geometry) {
+    disposeSSAOMesh();
+    aoMesh = new THREE.Mesh(currentMesh.geometry, new THREE.MeshBasicMaterial());
+    aoMesh.matrixAutoUpdate = false;
+    aoMesh.frustumCulled = false;
+    aoMesh.raycast = () => {};
+    aoScene.add(aoMesh);
+  }
+  currentMesh.updateMatrixWorld(true);
+  aoMesh.matrix.copy(currentMesh.matrixWorld);
+  aoMesh.matrixWorldNeedsUpdate = true;
+  aoRenderer.domElement.classList.remove("hidden");
+  return true;
+}
+
+function renderSSAOOverlay() {
+  if (!syncSSAOMesh()) return;
+  camera.updateMatrixWorld(true);
+  aoRenderer.setRenderTarget(aoDepthTarget);
+  aoRenderer.setClearColor(0xffffff, 1);
+  aoRenderer.clear();
+  aoScene.overrideMaterial = aoDepthMaterial;
+  aoRenderer.render(aoScene, camera);
+  aoScene.overrideMaterial = null;
+
+  const uniforms = aoQuadMaterial.uniforms;
+  uniforms.cameraNear.value = camera.near;
+  uniforms.cameraFar.value = camera.far;
+  aoRenderer.setRenderTarget(null);
+  aoRenderer.setClearColor(0xffffff, 1);
+  aoRenderer.clear();
+  aoQuad.render(aoRenderer);
+}
+
+function setSSAOEnabled(on) {
+  ssaoEnabled = Boolean(on);
+  if (el.ssaoToggle) el.ssaoToggle.checked = ssaoEnabled;
+  if (!ssaoEnabled && aoRenderer?.domElement) aoRenderer.domElement.classList.add("hidden");
+  renderFrame();
+}
+
+function updateContactShadow() {
+  if (!currentMesh) {
+    contactShadow.visible = false;
+    return;
+  }
+  currentMesh.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(currentMesh);
+  if (box.isEmpty()) {
+    contactShadow.visible = false;
+    return;
+  }
+  const size = box.getSize(new THREE.Vector3());
+  const center = box.getCenter(new THREE.Vector3());
+  contactShadow.visible = !blueprintMode && currentMesh.visible;
+  contactShadow.position.set(center.x, box.min.y + 0.04, center.z);
+  contactShadow.scale.set(Math.max(1, size.x * 1.35), Math.max(1, size.z * 1.35), 1);
+  contactShadow.material.opacity = LIGHT_PRESETS[currentLightPreset]?.shadow === 0.22 ? 0.34 : 0.5;
+}
+
+function renderFrame() {
+  const cameraForFrame = activeCamera();
+  if (blueprintMode) syncOrthoCamera();
+  renderer.render(scene, cameraForFrame);
+  updateContactShadow();
+  renderBloomOverlay(cameraForFrame);
+  renderSSAOOverlay();
+  if (blueprintMode) {
+    updateBlueprintSheet();
+    labelRenderer.setSize(el.canvas.clientWidth || 1, el.canvas.clientHeight || 1);
+    labelRenderer.render(scene, cameraForFrame);
+    labelRenderer.domElement.classList.remove("hidden");
+  } else if (labelRenderer?.domElement) {
+    labelRenderer.domElement.classList.add("hidden");
+  }
 }
 
 function resize() {
   const w = el.canvas.clientWidth || 800;
   const h = el.canvas.clientHeight || 600;
   renderer.setSize(w, h, true);
-  composer.setPixelRatio(renderer.getPixelRatio());
-  composer.setSize(w, h);
+  bloomRenderer.setSize(w, h, false);
+  bloomComposer.setSize(w, h);
+  const aoW = Math.max(1, Math.round(w * 0.7));
+  const aoH = Math.max(1, Math.round(h * 0.7));
+  aoRenderer.setSize(aoW, aoH, false);
+  aoDepthTarget.setSize(aoW, aoH);
+  aoQuadMaterial.uniforms.resolution.value.set(aoW, aoH);
+  labelRenderer.setSize(w, h);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
+  if (blueprintMode) syncOrthoCamera();
+  refreshSelectiveBloom();
+  renderFrame();
 }
 window.addEventListener("resize", resize);
 if (window.ResizeObserver) {
@@ -735,6 +1371,14 @@ function applySectionToMaterials() {
       mat.clipShadows = true;
       mat.needsUpdate = true;
     }
+  }
+  for (const group of [blueprintHiddenEdges, blueprintCenterLines, blueprintDimGroup]) {
+    if (!group) continue;
+    group.traverse((node) => {
+      if (!node.material) return;
+      node.material.clippingPlanes = sectionEnabled ? [sectionPlane] : [];
+      node.material.needsUpdate = true;
+    });
   }
 }
 
@@ -1117,6 +1761,8 @@ function loadStl(url, tint) {
         disposeBoundaryOverlay();
         disposeGhostMesh();
         disposeBlueprintEdges();
+        disposeBloomGlow();
+        disposeSSAOMesh();
         disposeSectionCapMesh();
         if (currentMesh) {
           scene.remove(currentMesh);
@@ -1134,6 +1780,7 @@ function loadStl(url, tint) {
         currentMesh.visible = currentView !== "volume";
         scene.add(currentMesh);
         frameObject(currentMesh);
+        updateContactShadow();
         if (sectionEnabled) {
           refreshSectionRange();
           resetSectionRatioForMesh();
@@ -2684,6 +3331,10 @@ function switchView(view) {
   if (view !== "model" && blueprintMode) setBlueprintMode(false, false);
   if (view !== "model") stopSectionScan();
   if (view !== "stress") hideStressProbe();
+  if (view !== "stress" && bloomEnabled) {
+    bloomEnabled = false;
+    el.bloomBtn.classList.remove("active");
+  }
   if (view !== "model" && processOpen) closeProcess();
   currentView = view;
   const isVolume = view === "volume";
@@ -2704,6 +3355,9 @@ function switchView(view) {
   else if (view === "model" && (showing3d || showingOptimized)) updateOptimizedLegend();
   else updateLegend();
   updateSectionCap();
+  updateContactShadow();
+  refreshSelectiveBloom();
+  renderFrame();
 }
 
 function showTab(view, runId) {
@@ -3211,6 +3865,28 @@ el.sectionSlider?.addEventListener("input", (e) => {
 el.sectionScan?.addEventListener("click", toggleSectionScan);
 el.blueprintBtn?.addEventListener("click", () => setBlueprintMode(!blueprintMode));
 el.bloomBtn?.addEventListener("click", () => setBloomEnabled(!bloomEnabled));
+el.envBtn?.addEventListener("click", () => {
+  const open = el.envPanel.classList.contains("hidden");
+  el.envPanel.classList.toggle("hidden", !open);
+  el.envPanel.toggleAttribute("hidden", !open);
+  el.envBtn.classList.toggle("active", open);
+});
+el.envClose?.addEventListener("click", () => {
+  el.envPanel.classList.add("hidden");
+  el.envPanel.setAttribute("hidden", "");
+  el.envBtn.classList.remove("active");
+});
+el.envPanel?.querySelectorAll("[data-env]").forEach((button) => {
+  button.addEventListener("click", () => applyLightPreset(button.dataset.env, true));
+});
+el.ssaoToggle?.addEventListener("change", (event) => setSSAOEnabled(event.target.checked));
+document.addEventListener("pointerdown", (event) => {
+  if (!el.envPanel || el.envPanel.classList.contains("hidden")) return;
+  if (el.envPanel.contains(event.target) || el.envBtn?.contains(event.target)) return;
+  el.envPanel.classList.add("hidden");
+  el.envPanel.setAttribute("hidden", "");
+  el.envBtn?.classList.remove("active");
+});
 renderer.domElement.addEventListener("pointermove", updateStressProbe);
 renderer.domElement.addEventListener("pointerleave", hideStressProbe);
 el.volumeBtn.addEventListener("click", () => {
@@ -3307,6 +3983,8 @@ el.downloadCode.addEventListener("click", () => {
 });
 
 /* ---------------- 启动 ---------------- */
+applyLightPreset("studio");
+if (el.ssaoToggle) el.ssaoToggle.checked = ssaoEnabled;
 resize();
 
 tick();
