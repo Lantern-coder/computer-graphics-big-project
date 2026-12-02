@@ -374,8 +374,9 @@ svg polygon { fill: currentColor; stroke: none; }
   border-radius: 11px; border: 1px solid rgba(38, 58, 86, 0.8);
   background: rgba(8, 17, 31, 0.72); backdrop-filter: blur(10px);
 }
-.legend-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 10.5px; color: #c7d5e8; }
-.legend-head small { color: #667b96; font-size: 9.5px; }
+.legend-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; font-size: 10.5px; color: #c7d5e8; }
+#legendTitle { flex: 0 0 auto; white-space: nowrap; }
+.legend-head small { color: #667b96; font-size: 9.5px; text-align: right; overflow-wrap: anywhere; }
 .legend-bar {
   height: 7px; margin: 7px 0 5px; border-radius: 4px;
   background: linear-gradient(90deg, #301a78, #2563eb 28%, #22d3ee 50%, #a3e635 70%, #facc15 84%, #ef4444);
@@ -388,6 +389,8 @@ svg polygon { fill: currentColor; stroke: none; }
 }
 .legend.optimized-mode .legend-bar,
 .legend.optimized-mode .legend-scale { display: none; }
+.legend.no-field .legend-bar,
+.legend.no-field .legend-scale { display: none; }
 
 #volumeBtn[hidden], #volumePanel[hidden], #processPanel[hidden] { display: none !important; }
 

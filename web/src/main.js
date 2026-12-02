@@ -312,7 +312,7 @@ function showNormalMaterial() {
   currentMesh.material = meshMaterial(currentTint);
 }
 
-/* ---- 应力表面着色：优先使用 2D 面板真实相对 Mises 场，旧结果回退为示意 ---- */
+/* ---- 应力表面着色：只使用 2.5D 面板真实相对 Mises 场，原模型不再绘制示意 ---- */
 const TURBO_STOPS = [
   [0.05, 0.02, 0.18],
   [0.11, 0.16, 0.55],
@@ -335,9 +335,6 @@ function turboColor(t) {
     c0[2] + (c1[2] - c0[2]) * k,
   );
 }
-
-const EMPTY_STRESS_TEXTURE = new THREE.DataTexture(new Uint8Array([0]), 1, 1, THREE.RedFormat);
-EMPTY_STRESS_TEXTURE.needsUpdate = true;
 
 function disposeStressField() {
   if (stressField?.texture) stressField.texture.dispose();
@@ -384,14 +381,23 @@ async function ensureStressField(runId) {
   }
 }
 
-function stressFieldUsable() {
+function stressFieldAvailable() {
   return Boolean(
-    stressField &&
-      showingOptimized &&
-      currentMesh &&
+    lastReport?.optimize?.stress_field_bin &&
       optimizedUrl &&
       optimizedUrl.includes("optimized_panel.stl"),
   );
+}
+
+function stressFieldUsable() {
+  return Boolean(stressField && showingOptimized && currentMesh && stressFieldAvailable());
+}
+
+function stressViewGuardMessage() {
+  if (!optimizedUrl) return "原模型没有真实应力场，请先运行拓扑优化，再切到 2.5D 面板查看";
+  if (!stressFieldAvailable()) return "当前结果没有可用的应力场，请重新运行 2.5D 拓扑优化";
+  if (!showingOptimized) return "请切到 2.5D 面板查看真实应力场";
+  return "";
 }
 
 function preparePanelStressUv(mesh, meta) {
@@ -409,42 +415,24 @@ function preparePanelStressUv(mesh, meta) {
 }
 
 function paintStressVertices(mesh) {
-  const geo = mesh.geometry;
-  geo.computeBoundingBox();
-  if (!geo.getAttribute("stressUv")) {
-    const count = geo.getAttribute("position")?.count || 0;
-    geo.setAttribute("stressUv", new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+  if (!stressFieldUsable() || !preparePanelStressUv(mesh, stressField.meta)) {
+    showNormalMaterial();
+    return;
   }
-  const box = geo.boundingBox;
-  const center = box.getCenter(new THREE.Vector3());
-  const size = box.getSize(new THREE.Vector3());
-  const useField = stressFieldUsable() && preparePanelStressUv(mesh, stressField.meta);
   const mat = new THREE.MeshStandardMaterial({ metalness: 0.12, roughness: 0.62, envMapIntensity: 0.45 });
   mat.toneMapped = false;
   applyClipping(mat);
   mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uMin = { value: box.min.clone() };
-    shader.uniforms.uMax = { value: box.max.clone() };
-    shader.uniforms.uCenter = { value: center.clone() };
-    shader.uniforms.uSize = { value: size.clone() };
-    shader.uniforms.uStress = { value: useField ? stressField.texture : EMPTY_STRESS_TEXTURE };
-    shader.uniforms.uUseStress = { value: useField ? 1.0 : 0.0 };
-    shader.vertexShader = `varying vec3 vObjPos;
-      varying vec2 vStressUv;
+    shader.uniforms.uStress = { value: stressField.texture };
+    shader.vertexShader = `varying vec2 vStressUv;
       attribute vec2 stressUv;
       ${shader.vertexShader.replace(
         "#include <begin_vertex>",
-        "#include <begin_vertex>\n  vObjPos = position;\n  vStressUv = stressUv;",
+        "#include <begin_vertex>\n  vStressUv = stressUv;",
       )}`;
     shader.fragmentShader = `
-      varying vec3 vObjPos;
       varying vec2 vStressUv;
-      uniform vec3 uMin;
-      uniform vec3 uMax;
-      uniform vec3 uCenter;
-      uniform vec3 uSize;
       uniform sampler2D uStress;
-      uniform float uUseStress;
       vec3 turbo(float t) {
         float x = clamp(t, 0.0, 1.0) * 6.0;
         vec3 c0 = vec3(0.05, 0.02, 0.18);
@@ -464,25 +452,10 @@ function paintStressVertices(mesh) {
       ${shader.fragmentShader.replace(
         "#include <color_fragment>",
         `#include <color_fragment>
-        vec3 p = vObjPos;
-        float sx = max(uSize.x, 1.0);
-        float sy = max(uSize.y, 1.0);
-        float sz = max(uSize.z, 1.0);
-        float band = max(18.0, sz * 0.09);
-        float s;
-        if (p.z > uMax.z - band) {
-          float rx = (p.x - uCenter.x) / (sx * 0.58);
-          float ry = (p.y - uCenter.y) / (sy * 0.58);
-          s = max(0.12, 1.0 - sqrt(rx * rx + ry * ry) * 0.92);
-        } else {
-          s = 0.12 + 0.55 * ((p.z - uMin.z) / sz);
-        }
-        vec3 hintColor = turbo(s);
-        vec3 fieldColor = turbo(texture2D(uStress, vStressUv).r);
-        diffuseColor.rgb = mix(hintColor, fieldColor, uUseStress);`,
+        diffuseColor.rgb = turbo(texture2D(uStress, vStressUv).r);`,
       )}`;
   };
-  mat.customProgramCacheKey = () => "woodflow-stress-v2";
+  mat.customProgramCacheKey = () => "woodflow-stress-v3";
   mat.wireframe = wireframe;
   mesh.material.dispose();
   mesh.material = mat;
@@ -490,8 +463,9 @@ function paintStressVertices(mesh) {
 
 function applyStressColors(on) {
   if (!currentMesh) return;
-  if (on) paintStressVertices(currentMesh);
+  if (on && stressFieldUsable()) paintStressVertices(currentMesh);
   else showNormalMaterial();
+  renderer.render(scene, camera);
 }
 
 function resize() {
@@ -941,7 +915,7 @@ function loadStl(url, tint) {
           resetSectionRatioForMesh();
         }
         renderer.render(scene, camera);
-        if (currentView === "stress") paintStressVertices(currentMesh);
+        if (currentView === "stress") applyStressColors(true);
         if (processOpen && showingOptimized) attachBoundaryOverlay();
         resolve(true);
       },
@@ -1634,7 +1608,7 @@ function updateVolumeUniforms() {
 
 function updateVolumeLegend() {
   el.legend.classList.add("volume-mode");
-  el.legend.classList.remove("optimized-mode");
+  el.legend.classList.remove("optimized-mode", "no-field");
   if (el.legendTitle) el.legendTitle.textContent = "材料密度";
   if (el.legendNote) el.legendNote.textContent = "体渲染 · 归一化密度";
   if (el.legendMax) el.legendMax.textContent = "1.00";
@@ -1643,7 +1617,7 @@ function updateVolumeLegend() {
 }
 
 function updateOptimizedLegend() {
-  el.legend.classList.remove("volume-mode");
+  el.legend.classList.remove("volume-mode", "no-field");
   el.legend.classList.add("optimized-mode");
   if (el.legendTitle) el.legendTitle.textContent = showing3d ? "3D 支撑件" : "2.5D 优化件";
   if (el.legendNote) el.legendNote.textContent = showing3d ? "支撑实体 · 面板半透明 · 非受力云图" : "面板拓扑 · 非受力云图";
@@ -1866,24 +1840,25 @@ function renderHeading(data) {
   document.title = `${el.modelTitle.textContent} · WoodFlow`;
 }
 
-function updateLegend(report) {
-  const max = report && report.analysis && report.analysis.max_stress_mpa;
+function updateLegend() {
   const field = currentView === "stress" && stressFieldUsable();
   el.legend.classList.remove("volume-mode", "optimized-mode");
+  el.legend.classList.toggle("no-field", !field);
   if (field) {
     if (el.legendTitle) el.legendTitle.textContent = "Mises 应力";
-    if (el.legendNote) el.legendNote.textContent = "2D 平面应力 · P99 截断";
+    if (el.legendNote) el.legendNote.textContent = "2D · P99 截断 · 相对量";
     if (el.legendMax) el.legendMax.textContent = "100%";
   } else {
-    if (el.legendTitle) el.legendTitle.textContent = "受力示意";
-    if (el.legendNote) el.legendNote.textContent = "无应力场 · 仅示意";
+    if (el.legendTitle) el.legendTitle.textContent = "无应力场";
+    if (el.legendNote) {
+      el.legendNote.textContent = optimizedUrl
+        ? "切到 2.5D 面板查看真实场"
+        : "原模型无应力场 · 先运行优化";
+    }
     if (el.legendMax) el.legendMax.textContent = "—";
   }
   const first = el.legend.querySelector(".legend-scale span");
   if (first) first.textContent = "0";
-  if (field && typeof max === "number") {
-    if (el.legendNote) el.legendNote.textContent = `2D · P99 截断 · 峰值 ${fmt(max, 2)} MPa`;
-  }
 }
 
 function renderMetrics(report) {
@@ -1943,7 +1918,7 @@ function renderMetrics(report) {
     el.processPill.textContent = o.optimized_stl || o3.mass_after_g ? "已生成 · 原模型" : "已生成 · 未优化";
     el.processPill.classList.add("neutral");
   }
-  updateLegend(report);
+  updateLegend();
   if (currentView === "volume") updateVolumeLegend();
   else if (currentView === "model" && (showing3d || showingOptimized)) updateOptimizedLegend();
 }
@@ -1977,6 +1952,9 @@ function renderModelBar() {
     .join("");
   el.densityBtn.disabled = !optimizedUrl;
   el.densityBtn.title = optimizedUrl ? "2.5D SIMP 材料分布" : "当前结果没有优化密度场";
+  el.stressBtn.title = stressFieldAvailable()
+    ? "查看 2.5D 面板的相对 Mises 应力场"
+    : stressViewGuardMessage();
   el.processBtn.disabled = !optimizedUrl;
   el.processBtn.title = optimizedUrl ? "SIMP 迭代回放 + 设计域 / 边界 / 载荷" : "当前结果没有 2.5D 优化过程";
   el.volumeBtn.disabled = true;
@@ -1993,7 +1971,7 @@ function renderModelBar() {
 
 function refreshMaterial() {
   if (!currentMesh) return;
-  if (currentView === "stress") paintStressVertices(currentMesh);
+  if (currentView === "stress") applyStressColors(true);
   else showNormalMaterial();
   updateSectionCap();
 }
@@ -2496,7 +2474,7 @@ function switchView(view) {
   applyStressColors(view === "stress");
   if (isVolume) updateVolumeLegend();
   else if (view === "model" && (showing3d || showingOptimized)) updateOptimizedLegend();
-  else updateLegend(lastReport);
+  else updateLegend();
   updateSectionCap();
 }
 
@@ -2513,14 +2491,21 @@ function showTab(view, runId) {
     toast("当前结果没有优化密度场，生成时勾选「拓扑优化」");
     return;
   }
+  if (view === "stress") {
+    const reason = stressViewGuardMessage();
+    if (reason) {
+      toast(reason);
+      return;
+    }
+  }
   switchView(view);
   if (view === "stress") {
-    updateLegend(lastReport);
+    updateLegend();
     if (showingOptimized && currentRunId) {
       ensureStressField(currentRunId).then((field) => {
         if (!field || currentView !== "stress") return;
         applyStressColors(true);
-        updateLegend(lastReport);
+        updateLegend();
       });
     }
   } else if (view === "density") {
@@ -2954,7 +2939,7 @@ el.stressBtn.addEventListener("click", () => {
     return;
   }
   const openStress = async () => {
-    if (!showingOptimized && optimizedUrl) {
+    if (!showingOptimized && optimizedUrl && stressFieldAvailable()) {
       showing3d = false;
       showingOptimized = true;
       await loadStl(cacheBust(optimizedUrl), 0x5a8fc4);
