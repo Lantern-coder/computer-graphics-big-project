@@ -704,10 +704,31 @@ def optimize3d(
     delta_pct = (mass_after / max(mass_before, 1e-9) - 1.0) * 100.0
     covered = mesh_info["mesh_filled_fraction"]
     full_domain = _domain(spec)
-    note = (
-        "整件粗网格 3D SIMP：保留桌面/座面/桥面，只优化其下的支撑结构；"
-        "体素表面未做平滑，质量按体素体积估算，不能直接当作可制造最终家具。"
-    )
+    if isinstance(spec, TableSpec):
+        note = (
+            "整桌粗网格 3D SIMP：保留桌面板，只优化桌腿支撑；"
+            "体素表面未做平滑，质量按体素体积估算，不能当可制造最终家具或减重结论。"
+        )
+    elif isinstance(spec, ChairSpec):
+        note = (
+            "整椅粗网格 3D SIMP：保留座面/靠背，只优化座面以下的支撑；"
+            "体素表面未做平滑，质量按体素体积估算，不能当可制造最终家具或减重结论。"
+        )
+    elif isinstance(spec, BridgeSpec):
+        note = (
+            "整桥粗网格 3D SIMP：保留桥面，只优化桥墩/支撑；"
+            "体素表面未做平滑，质量按体素体积估算，不能当可制造桥梁或减重结论。"
+        )
+    elif isinstance(spec, ShelfSpec):
+        note = (
+            "整架粗网格 3D SIMP：置物架不保留层板，直接对整架做体素优化；"
+            "体素表面未做平滑，质量按体素体积估算，不能当可制造层架或减重结论。"
+        )
+    else:
+        note = (
+            "整件粗网格 3D SIMP：保留面板，只优化其下的支撑结构；"
+            "体素表面未做平滑，质量按体素体积估算，不能当可制造最终家具或减重结论。"
+        )
     if mesh_info["mesh_column_fill"]:
         note += "椅腿按四条腿位各取一列并竖向补齐，以保证座面到地面的连续支撑。"
     return {

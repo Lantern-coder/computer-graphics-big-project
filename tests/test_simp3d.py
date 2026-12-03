@@ -10,7 +10,7 @@ import trimesh
 
 from structgen.api import optimize3d_jobs
 from structgen.optimize.simp3d import _save_density_volume, hex8_stiffness, optimize3d
-from structgen.schema import ChairSpec, TableSpec
+from structgen.schema import ChairSpec, ShelfSpec, TableSpec
 
 
 def test_hex8_stiffness_has_six_rigid_modes() -> None:
@@ -98,6 +98,28 @@ def test_optimize3d_chair_fills_leg_columns(tmp_path: Path) -> None:
     nz = result["grid"][2]
     assert result["mesh_active_voxels"] == 4 * nz
     assert "椅腿按四条腿位各取一列" in result["note"]
+
+
+def test_optimize3d_shelf_note_does_not_claim_preserved_panels(tmp_path: Path) -> None:
+    spec = ShelfSpec(
+        width_mm=300,
+        depth_mm=200,
+        height_mm=400,
+        levels=2,
+        board_thickness_mm=12,
+    )
+    result = optimize3d(
+        spec,
+        {},
+        tmp_path,
+        mass_total_g=1000,
+        model_volume_mm3=4_000_000,
+        voxel_mm=60,
+        iterations=5,
+    )
+    assert result["preserved_panels"] == 0
+    assert "不保留层板" in result["note"]
+    assert "保留桌面" not in result["note"]
 
 
 def test_start_reuses_existing_done_result(tmp_path: Path) -> None:

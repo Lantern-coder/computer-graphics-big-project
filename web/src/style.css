@@ -826,6 +826,7 @@ svg polygon { fill: currentColor; stroke: none; }
 .opt3d-metrics b { font-size: 12px; color: #facc15; }
 .opt3d-metrics b.warn { color: #facc15; }
 .opt3d-metrics b.good { color: #6ee7b7; }
+.opt3d-metrics b.neutral { color: #93c5fd; }
 .opt3d-line { margin-top: 5px; font-size: 9.5px; color: #7188a4; font-variant-numeric: tabular-nums; line-height: 1.45; }
 .opt3d-warning { margin-top: 5px; font-size: 9.5px; line-height: 1.45; color: #fbbf24; }
 
@@ -869,6 +870,7 @@ svg polygon { fill: currentColor; stroke: none; }
 .metric em { font-style: normal; font-size: 10px; margin-left: 3px; }
 .metric .good { color: #6ee7b7; }
 .metric .warn { color: #fca5a5; }
+.metric .caution { color: #fbbf24; }
 .metric .arrow { color: #4b607b; font-weight: 400; margin: 0 1px; }
 .status-end { margin-left: auto; display: flex; align-items: center; gap: 12px; }
 .pill {

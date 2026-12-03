@@ -2176,7 +2176,7 @@ async function loadDensityHistory(runId, opt) {
 }
 
 async function refreshProcessAvailability() {
-  if (!currentRunId || !optimizedUrl) {
+  if (!currentRunId || !optimizedUrl || !lastReport?.optimize?.density_hist_json) {
     el.processBtn.disabled = true;
     return;
   }
@@ -2938,9 +2938,8 @@ function updateSubtitle() {
     ? tags.join(" · ")
     : `${p.load_kg ? `设计载荷 ${p.load_kg} kg · ` : ""}可校验 · 可优化`;
   if (showing3d) {
-    text += " · 3D 概念优化（粗体素 · 不可制造）· 支撑高亮";
-    const mc = Number(lastReport?.optimize3d?.mass_change_pct);
-    if (Number.isFinite(mc) && mc > 0) text += " · 质量增加，不作减重结论";
+    text += " · 3D 概念优化（粗体素 · 不可制造 · 非减重结论）· 支撑高亮";
+    if (String(p.type || p.kind || "").toLowerCase() === "shelf") text += " · 不含层板";
   } else if (showingOptimized) text += " · 2.5D 优化面板";
   el.modelSubtitle.textContent = text;
 }
@@ -3021,10 +3020,12 @@ function renderMetrics(report) {
     : hasOpt && massBefore > 0 && massAfter != null
       ? (massAfter / massBefore - 1) * 100
       : null;
+  const changeLabel = has3d ? "3D 材料变化" : hasOpt ? "质量变化" : "优化";
+  const changeClass = change == null ? "" : has3d ? "caution" : change <= 0 ? "good" : "warn";
   el.metrics.innerHTML = `
     <div class="metric"><span>${panelOnly ? "面板质量" : "质量"}</span><strong>${massHtml}</strong><small>kg</small></div>
     <div class="metric"><span>最大挠度</span><strong>${deflectionValue}</strong><small>mm</small>${deflectionExtra}</div>
-    <div class="metric"><span>${has3d || hasOpt ? "质量变化" : "优化"}</span><strong class="${change == null ? "" : change <= 0 ? "good" : "warn"}">${
+    <div class="metric"><span>${changeLabel}</span><strong class="${changeClass}">${
       change == null ? "—" : `${change > 0 ? "+" : ""}${fmt(change, 1)}`
     }</strong><small>%</small></div>
     <div class="metric"><span>安全系数</span><strong class="${has3d ? "" : a.passes ? "good" : "warn"}">${safetyValue}</strong>${safetyExtra}</div>
@@ -3254,31 +3255,58 @@ function renderPanel(data) {
   const o3done = o3.status === "done" && o3.mass_after_g != null;
   const o3running = Boolean(opt3dJobId);
   const canRun3d = Boolean(currentRunId) && (rep.status === "ok" || !rep.status);
+  const kind = String(params.type || params.kind || "").toLowerCase();
+  const isShelf = kind === "shelf";
   const o3change = Number(o3.mass_change_pct);
   const o3hasChange = Number.isFinite(o3change);
   const o3massBefore = Number(o3.mass_before_g);
   const o3massAfter = Number(o3.mass_after_g);
   const o3elapsed = Number(o3.solve_elapsed_s);
   const o3button = o3running ? "3D 计算中…" : o3done ? "重新计算 3D 概念" : "运行 3D 概念优化";
+  const o3copy = isShelf
+    ? "置物架不保留层板，直接对整架做粗体素 3D SIMP；体素表面未平滑，质量按体素体积估算，不是可制造层架，也不能当作减重结论。"
+    : kind === "chair"
+      ? "保留座面/靠背，只对座面以下的支撑结构做粗体素 3D SIMP；体素表面未平滑，质量按体素体积估算，不能当作最终家具或减重结论。"
+      : kind === "bridge"
+        ? "保留桥面，只对桥墩/支撑结构做粗体素 3D SIMP；体素表面未平滑，质量按体素体积估算，不能当作可制造桥梁或减重结论。"
+        : "保留桌面板，只对下面的支撑结构做粗体素 3D SIMP；体素表面未平滑，质量按体素体积估算，不能当作最终家具或减重结论。";
+  const o3warning = o3done
+    ? `<div class="opt3d-warning">${
+        isShelf
+          ? "置物架不保留层板：这是空间支撑概念，质量变化不代表层架减重。"
+          : o3hasChange && o3change > 0
+            ? "质量增加：粗体素结果不能当作减重结论。"
+            : "质量减少也不等于可制造减重：粗体素未平滑。"
+      }</div>`
+    : "";
+  const o3hint = isShelf
+    ? "置物架 3D 概念件不保留层板，只是空间支撑分布，不能当层架。"
+    : kind === "chair"
+      ? "椅腿按四条腿位取列并补齐；体素未平滑，不可制造，也不代表减重。"
+      : kind === "bridge"
+        ? "桥面保留、桥墩/支撑为粗体素；不可制造，也不代表减重。"
+        : "体素未平滑，质量按体素体积估算，不等同可制造最终家具。";
   const o3metrics = o3done
     ? `<div class="opt3d-metrics">
          <span>质量 ${fmt(Number.isFinite(o3massBefore) ? o3massBefore / 1000 : null, 2)} → ${fmt(
            Number.isFinite(o3massAfter) ? o3massAfter / 1000 : null,
            2,
          )} kg</span>
-         <b class="${o3hasChange && o3change > 0 ? "warn" : "good"}">${o3hasChange ? `${o3change > 0 ? "+" : ""}${fmt(o3change, 1)}%` : "—"}</b>
+         <b class="${o3hasChange && o3change > 0 ? "warn" : "neutral"}">${o3hasChange ? `${o3change > 0 ? "+" : ""}${fmt(o3change, 1)}%` : "—"}</b>
        </div>
        <div class="opt3d-line">网格 ${(o3.grid || []).join("×")} · ${o3.elements ?? "—"} 单元 · ${o3.dof ?? "—"} DOF · ${fmt(
          Number.isFinite(o3elapsed) ? o3elapsed : null,
          1,
        )} s</div>
-       ${o3hasChange && o3change > 0 ? '<div class="opt3d-warning">质量增加：粗体素结果不能当作减重结论。</div>' : ""}`
+       ${o3warning}`
     : "";
   const o3statusText = o3running
     ? "3D 后台计算中，完成后会显示真实质量变化。"
     : o3done
-      ? "已生成；粗体素概念件，不可直接制造。"
-      : "默认不跑 3D；点按钮才计算，粗网格约 1–2 分钟。";
+      ? isShelf
+        ? "已生成；置物架未保留层板，不可直接制造。"
+        : "已生成；粗体素概念件，不可直接制造。"
+      : "默认不跑 3D；只有点这个按钮才开始计算，粗网格约 1–2 分钟。";
   const checks = (check.checks || [])
     .map(
       (c) =>
@@ -3338,17 +3366,19 @@ function renderPanel(data) {
     ${
       currentRunId && rep.status !== "clarify" && rep.status !== "reject"
         ? `<div class="panel-section opt3d-section">
-             <div class="section-title"><span>3D 概念优化</span><small>粗体素 · 不可制造</small></div>
-             <p class="opt3d-copy">保留桌面板/座面/桥面，只对下面的支撑结构做粗体素 3D SIMP。体素表面未平滑，质量按体素体积估算，不能当作最终家具或减重结论。</p>
+             <div class="section-title"><span>${isShelf ? "3D 概念优化（整架）" : "3D 概念优化"}</span><small>粗体素 · 不可制造</small></div>
+             <p class="opt3d-copy">${o3copy}</p>
              <button class="opt3d-btn" data-opt3d ${!canRun3d || o3running ? "disabled" : ""}>${o3button}<small>粗网格 · 约 1–2 分钟</small></button>
              ${
                o3done
-                 ? `<button class="opt3d-btn volume-open-btn" data-opt3d-view>查看 3D 概念<small>支撑件高亮 · 面板半透明</small></button>`
+                 ? `<button class="opt3d-btn volume-open-btn" data-opt3d-view>查看 3D 概念<small>${
+                     isShelf ? "支撑件高亮 · 不含层板" : "支撑件高亮 · 面板半透明"
+                   }</small></button>`
                  : ""
              }
              ${o3metrics}
              <div class="opt3d-status" id="opt3dStatus">${o3statusText}</div>
-             ${o3done ? `<div class="opt3d-hint">${escapeHtml(o3.note || "3D 体素未平滑，质量按体素体积估算，不等同于可制造最终家具。")}</div>` : ""}
+             ${o3done ? `<div class="opt3d-hint">${o3hint}</div>` : ""}
            </div>`
         : ""
     }
