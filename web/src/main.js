@@ -2454,7 +2454,7 @@ function loadGhostStl(url) {
 
 async function load3dComposite() {
   if (!optimized3dUrl) return;
-  // 置物架保留整层板，直接展示完整层架；其他类型仍用支撑实体 + 面板半透明。
+  // 置物架保留层板 + 四角支撑，直接展示概念件；原侧板不进入 3D 件。
   if (boundaryType() === "shelf") {
     await loadStl(cacheBust(optimized3dUrl), 0xc8a97e);
     return;
@@ -2742,7 +2742,7 @@ function updateOptimizedLegend() {
   if (el.legendNote) {
     el.legendNote.textContent = showing3d
       ? isShelf
-        ? "完整层架 · 层板保留 · 非受力云图"
+        ? "层板 + 四角支撑 · 非受力云图"
         : "支撑实体 · 面板半透明 · 非受力云图"
       : "面板拓扑 · 非受力云图";
   }
@@ -3389,7 +3389,7 @@ function renderPanel(data) {
              ${
                o3done
                  ? `<button class="opt3d-btn volume-open-btn" data-opt3d-view>查看 3D 概念<small>${
-                     isShelf ? "完整层架 · 层板保留" : "支撑件高亮 · 面板半透明"
+                     isShelf ? "层板 + 四角支撑" : "支撑件高亮 · 面板半透明"
                    }</small></button>`
                  : ""
              }
