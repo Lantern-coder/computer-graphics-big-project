@@ -3,10 +3,6 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { toCreasedNormals, mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
-import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
-import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
-import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
 import { CSS2DObject, CSS2DRenderer } from "three/examples/jsm/renderers/CSS2DRenderer.js";
 
@@ -67,10 +63,6 @@ const el = {
   sectionClose: document.getElementById("sectionClose"),
   sectionScan: document.getElementById("sectionScan"),
   blueprintBtn: document.getElementById("blueprintBtn"),
-  bloomBtn: document.getElementById("bloomBtn"),
-  bloomLevelLabel: document.getElementById("bloomLevelLabel"),
-  bloomMenuBtn: document.getElementById("bloomMenuBtn"),
-  bloomMenu: document.getElementById("bloomMenu"),
   envBtn: document.getElementById("envBtn"),
   envPanel: document.getElementById("envPanel"),
   envClose: document.getElementById("envClose"),
@@ -142,46 +134,6 @@ const labelRenderer = new CSS2DRenderer();
 labelRenderer.domElement.className = "blueprint-labels hidden";
 labelRenderer.domElement.setAttribute("aria-hidden", "true");
 el.stageInner.appendChild(labelRenderer.domElement);
-
-// 选择性泛光：独立黑色场景 + 独立画布，CSS screen 混合只叠加高应力光晕，
-// 因此不会把主画布的透明 alpha 变成不透明深色底。
-const bloomRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
-bloomRenderer.setPixelRatio(1);
-bloomRenderer.setClearColor(0x000000, 1);
-bloomRenderer.outputColorSpace = THREE.SRGBColorSpace;
-bloomRenderer.toneMapping = THREE.NoToneMapping;
-bloomRenderer.localClippingEnabled = true;
-bloomRenderer.domElement.className = "bloom-canvas hidden";
-el.canvas.appendChild(bloomRenderer.domElement);
-
-const bloomScene = new THREE.Scene();
-const BLOOM_LEVELS = [
-  null,
-  { label: "弱", strength: 0.55, radius: 0.38, threshold: 0.4, stressThreshold: 0.84, glowOpacity: 0.52, colorBoost: 1.18 },
-  { label: "中", strength: 0.78, radius: 0.52, threshold: 0.36, stressThreshold: 0.83, glowOpacity: 0.64, colorBoost: 1.28 },
-  { label: "强", strength: 0.95, radius: 0.65, threshold: 0.32, stressThreshold: 0.82, glowOpacity: 0.72, colorBoost: 1.35 },
-];
-const DEFAULT_BLOOM_LEVEL = 2;
-const BLOOM_TUNING = { ...BLOOM_LEVELS[DEFAULT_BLOOM_LEVEL] };
-const bloomTarget = new THREE.WebGLRenderTarget(1, 1, {
-  type: THREE.HalfFloatType,
-  samples: 4,
-});
-const bloomComposer = new EffectComposer(bloomRenderer, bloomTarget);
-bloomComposer.setPixelRatio(1);
-const bloomRenderPass = new RenderPass(bloomScene, camera);
-bloomRenderPass.clearColor = new THREE.Color(0x000000);
-bloomRenderPass.clearAlpha = 1;
-const selectiveBloomPass = new UnrealBloomPass(
-  new THREE.Vector2(1, 1),
-  BLOOM_TUNING.strength,
-  BLOOM_TUNING.radius,
-  BLOOM_TUNING.threshold,
-);
-const bloomOutputPass = new OutputPass();
-bloomComposer.addPass(bloomRenderPass);
-bloomComposer.addPass(selectiveBloomPass);
-bloomComposer.addPass(bloomOutputPass);
 
 // SSAO 使用独立的白色底画布，再用 CSS multiply 叠回主画布：
 // 白底相乘不改变画面，暗部只来自环境光遮蔽，透明背景仍然保留。
@@ -281,7 +233,6 @@ const aoQuadMaterial = new THREE.ShaderMaterial({
 const aoQuad = new FullScreenQuad(aoQuadMaterial);
 
 let aoMesh = null;
-let bloomGlowMesh = null;
 let ssaoEnabled = true;
 
 const pmrem = new THREE.PMREMGenerator(renderer);
@@ -495,9 +446,6 @@ let blueprintEdges = null;
 let blueprintDimGroup = null;
 let blueprintHiddenEdges = null;
 let blueprintCenterLines = null;
-let bloomEnabled = false;
-let bloomLevel = DEFAULT_BLOOM_LEVEL;
-let bloomGlowKey = "";
 let sectionScanning = false;
 let sectionScanRaf = 0;
 let sectionScanStarted = 0;
@@ -529,7 +477,7 @@ function applyClipping(mat) {
 
 /* ---------------- 预览背景环境 ----------------
    这些几何体只属于演示舞台：跟着模型包围盒生成，不参与 STL 导出、
-   剖切和泛光；切到工程图模式时整体隐藏。 */
+   剖切等分析；切到工程图模式时整体隐藏。 */
 function stageMaterial(color, options = {}) {
   return new THREE.MeshStandardMaterial({
     color,
@@ -1290,29 +1238,6 @@ function setBlueprintMode(on, restore = true) {
 }
 
 /* ---- 应力表面着色：只使用 2.5D 面板真实相对 Mises 场，原模型不再绘制示意 ---- */
-const TURBO_STOPS = [
-  [0.05, 0.02, 0.18],
-  [0.11, 0.16, 0.55],
-  [0.03, 0.48, 0.78],
-  [0.08, 0.78, 0.72],
-  [0.63, 0.92, 0.28],
-  [0.98, 0.72, 0.10],
-  [0.88, 0.12, 0.08],
-];
-
-function turboColor(t) {
-  const x = Math.min(1, Math.max(0, t)) * (TURBO_STOPS.length - 1);
-  const i = Math.min(TURBO_STOPS.length - 2, Math.floor(x));
-  const k = x - i;
-  const c0 = TURBO_STOPS[i];
-  const c1 = TURBO_STOPS[i + 1];
-  return new THREE.Color(
-    c0[0] + (c1[0] - c0[0]) * k,
-    c0[1] + (c1[1] - c0[1]) * k,
-    c0[2] + (c1[2] - c0[2]) * k,
-  );
-}
-
 function disposeStressField() {
   if (stressField?.texture) stressField.texture.dispose();
   stressField = null;
@@ -1489,187 +1414,7 @@ function applyStressColors(on) {
     showNormalMaterial();
     hideStressProbe();
   }
-  refreshSelectiveBloom();
   renderFrame();
-}
-
-function stressAtLocal(x, y) {
-  if (!stressField || !stressField.bytes) return 0;
-  const domain = stressField.meta?.domain_mm;
-  if (!domain || domain.length !== 2) return 0;
-  const u = THREE.MathUtils.clamp(x / domain[0] + 0.5, 0, 0.999999);
-  const v = THREE.MathUtils.clamp(y / domain[1] + 0.5, 0, 0.999999);
-  const ix = Math.floor(u * stressField.nx);
-  const iy = Math.floor(v * stressField.ny);
-  return stressField.bytes[iy * stressField.nx + ix] / 255;
-}
-
-function disposeBloomGlow() {
-  if (!bloomGlowMesh) return;
-  bloomGlowMesh.removeFromParent();
-  bloomGlowMesh.geometry.dispose();
-  bloomGlowMesh.material.dispose();
-  bloomGlowMesh = null;
-  bloomGlowKey = "";
-  if (bloomRenderer?.domElement) bloomRenderer.domElement.classList.add("hidden");
-}
-
-function buildBloomGlow() {
-  if (!currentMesh || !stressFieldUsable()) return false;
-  disposeBloomGlow();
-  const geometry = currentMesh.geometry;
-  const position = geometry.getAttribute("position");
-  if (!position) return false;
-  const normal = geometry.getAttribute("normal");
-  const index = geometry.index;
-  const triangleCount = index ? index.count / 3 : position.count / 3;
-  const positions = [];
-  const normals = [];
-  const colors = [];
-  const threshold = BLOOM_TUNING.stressThreshold;
-  const ids = [0, 0, 0];
-  for (let tri = 0; tri < triangleCount; tri += 1) {
-    for (let k = 0; k < 3; k += 1) ids[k] = index ? index.getX(tri * 3 + k) : tri * 3 + k;
-    const values = ids.map((id) => stressAtLocal(position.getX(id), position.getY(id)));
-    const value = (values[0] + values[1] + values[2]) / 3;
-    if (value < threshold) continue;
-    const color = turboColor(value);
-    color.multiplyScalar(BLOOM_TUNING.colorBoost);
-    for (const id of ids) {
-      positions.push(position.getX(id), position.getY(id), position.getZ(id));
-      if (normal) normals.push(normal.getX(id), normal.getY(id), normal.getZ(id));
-      colors.push(color.r, color.g, color.b);
-    }
-  }
-  if (!positions.length) {
-    bloomRenderer.domElement.classList.add("hidden");
-    return false;
-  }
-  const glowGeo = new THREE.BufferGeometry();
-  glowGeo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-  if (normals.length) glowGeo.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
-  glowGeo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
-  const mat = new THREE.MeshBasicMaterial({
-    vertexColors: true,
-    transparent: true,
-    opacity: BLOOM_TUNING.glowOpacity,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    toneMapped: false,
-    side: THREE.DoubleSide,
-  });
-  mat.clippingPlanes = sectionEnabled ? [sectionPlane] : [];
-  mat.clipShadows = true;
-  bloomGlowMesh = new THREE.Mesh(glowGeo, mat);
-  bloomGlowMesh.matrixAutoUpdate = false;
-  bloomGlowMesh.frustumCulled = false;
-  bloomGlowMesh.raycast = () => {};
-  bloomGlowMesh.renderOrder = 1;
-  bloomScene.add(bloomGlowMesh);
-  bloomGlowKey = `${currentRunId || ""}|${stressField?.runId || ""}|${geometry.uuid}`;
-  return true;
-}
-
-function refreshSelectiveBloom() {
-  const active = bloomEnabled && currentView === "stress" && !blueprintMode && stressFieldUsable();
-  if (!active) {
-    if (bloomRenderer?.domElement) bloomRenderer.domElement.classList.add("hidden");
-    return false;
-  }
-  const key = `${currentRunId || ""}|${stressField?.runId || ""}|${currentMesh?.geometry?.uuid || ""}`;
-  if (!bloomGlowMesh || bloomGlowKey !== key) buildBloomGlow();
-  const visible = Boolean(bloomGlowMesh);
-  bloomRenderer.domElement.classList.toggle("hidden", !visible);
-  return visible;
-}
-
-function applyBloomTuning(level = bloomLevel) {
-  const preset = BLOOM_LEVELS[level] || BLOOM_LEVELS[DEFAULT_BLOOM_LEVEL];
-  BLOOM_TUNING.strength = preset.strength;
-  BLOOM_TUNING.radius = preset.radius;
-  BLOOM_TUNING.threshold = preset.threshold;
-  BLOOM_TUNING.stressThreshold = preset.stressThreshold;
-  BLOOM_TUNING.glowOpacity = preset.glowOpacity;
-  BLOOM_TUNING.colorBoost = preset.colorBoost;
-  selectiveBloomPass.strength = preset.strength;
-  selectiveBloomPass.radius = preset.radius;
-  selectiveBloomPass.threshold = preset.threshold;
-  bloomGlowKey = "";
-}
-
-function syncBloomUi() {
-  const preset = bloomEnabled ? BLOOM_LEVELS[bloomLevel] : null;
-  if (el.bloomBtn) el.bloomBtn.classList.toggle("active", bloomEnabled);
-  if (el.bloomMenuBtn) el.bloomMenuBtn.classList.toggle("active", bloomEnabled);
-  if (el.bloomLevelLabel) {
-    el.bloomLevelLabel.textContent = preset ? `泛光 · ${preset.label}` : "泛光";
-  }
-  if (el.bloomBtn) {
-    el.bloomBtn.title = preset
-      ? `泛光：${preset.label}（点击关闭）`
-      : "高应力区域泛光";
-  }
-  el.bloomMenu?.querySelectorAll("[data-bloom-level]").forEach((button) => {
-    const level = Number(button.dataset.bloomLevel);
-    button.classList.toggle("active", bloomEnabled ? level === bloomLevel : level === 0);
-  });
-}
-
-function closeBloomMenu() {
-  if (!el.bloomMenu) return;
-  el.bloomMenu.classList.add("hidden");
-  el.bloomMenu.hidden = true;
-  el.bloomMenuBtn?.setAttribute("aria-expanded", "false");
-}
-
-function toggleBloomMenu() {
-  if (!el.bloomMenu) return;
-  const open = el.bloomMenu.classList.contains("hidden");
-  el.bloomMenu.classList.toggle("hidden", !open);
-  el.bloomMenu.hidden = !open;
-  el.bloomMenuBtn?.setAttribute("aria-expanded", String(open));
-}
-
-function setBloomLevel(level) {
-  const next = Math.max(0, Math.min(BLOOM_LEVELS.length - 1, Number(level) || 0));
-  if (next > 0 && (!stressFieldUsable() || currentView !== "stress")) {
-    toast("泛光只作用于真实应力场：先运行 2.5D 拓扑优化并切到应力云图");
-    return;
-  }
-  bloomLevel = next;
-  bloomEnabled = next > 0;
-  applyBloomTuning(next || DEFAULT_BLOOM_LEVEL);
-  disposeBloomGlow();
-  syncBloomUi();
-  refreshSelectiveBloom();
-  renderFrame();
-  closeBloomMenu();
-}
-
-function setBloomEnabled(on) {
-  if (on && (!stressFieldUsable() || currentView !== "stress")) {
-    toast("泛光只作用于真实应力场：先运行 2.5D 拓扑优化并切到应力云图");
-    return;
-  }
-  if (on && bloomLevel === 0) bloomLevel = DEFAULT_BLOOM_LEVEL;
-  bloomEnabled = Boolean(on);
-  applyBloomTuning(bloomLevel);
-  disposeBloomGlow();
-  syncBloomUi();
-  refreshSelectiveBloom();
-  renderFrame();
-  closeBloomMenu();
-}
-
-function renderBloomOverlay(cameraForFrame) {
-  if (!bloomEnabled || !refreshSelectiveBloom()) return;
-  if (!currentMesh) return;
-  currentMesh.updateMatrixWorld(true);
-  bloomGlowMesh.matrix.copy(currentMesh.matrixWorld);
-  bloomGlowMesh.matrixWorldNeedsUpdate = true;
-  bloomGlowMesh.material.clippingPlanes = sectionEnabled ? [sectionPlane] : [];
-  bloomRenderPass.camera = cameraForFrame;
-  bloomComposer.render();
 }
 
 function disposeSSAOMesh() {
@@ -1750,7 +1495,6 @@ function renderFrame() {
   if (stageEnvironment) stageEnvironment.visible = !blueprintMode && currentView !== "volume";
   renderer.render(scene, cameraForFrame);
   updateContactShadow();
-  renderBloomOverlay(cameraForFrame);
   renderSSAOOverlay();
   if (blueprintMode) {
     updateBlueprintSheet();
@@ -1766,8 +1510,6 @@ function resize() {
   const w = el.canvas.clientWidth || 800;
   const h = el.canvas.clientHeight || 600;
   renderer.setSize(w, h, true);
-  bloomRenderer.setSize(w, h, false);
-  bloomComposer.setSize(w, h);
   const aoW = Math.max(1, Math.round(w * 0.7));
   const aoH = Math.max(1, Math.round(h * 0.7));
   aoRenderer.setSize(aoW, aoH, false);
@@ -1777,7 +1519,6 @@ function resize() {
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   if (blueprintMode) syncOrthoCamera();
-  refreshSelectiveBloom();
   renderFrame();
 }
 window.addEventListener("resize", resize);
@@ -2263,7 +2004,6 @@ function loadStl(url, tint) {
         disposeBoundaryOverlay();
         disposeGhostMesh();
         disposeBlueprintEdges();
-        disposeBloomGlow();
         disposeSSAOMesh();
         disposeSectionCapMesh();
         if (currentMesh) {
@@ -3833,11 +3573,6 @@ function switchView(view) {
   if (view !== "model" && blueprintMode) setBlueprintMode(false, false);
   if (view !== "model") stopSectionScan();
   if (view !== "stress") hideStressProbe();
-  closeBloomMenu();
-  if (view !== "stress" && bloomEnabled) {
-    bloomEnabled = false;
-    syncBloomUi();
-  }
   if (view !== "model" && processOpen) closeProcess();
   currentView = view;
   const isVolume = view === "volume";
@@ -3859,7 +3594,6 @@ function switchView(view) {
   else updateLegend();
   updateSectionCap();
   updateContactShadow();
-  refreshSelectiveBloom();
   renderFrame();
 }
 
@@ -4367,22 +4101,6 @@ el.sectionSlider?.addEventListener("input", (e) => {
 });
 el.sectionScan?.addEventListener("click", toggleSectionScan);
 el.blueprintBtn?.addEventListener("click", () => setBlueprintMode(!blueprintMode));
-el.bloomBtn?.addEventListener("click", () => setBloomEnabled(!bloomEnabled));
-el.bloomMenuBtn?.addEventListener("click", (event) => {
-  event.stopPropagation();
-  toggleBloomMenu();
-});
-el.bloomMenu?.querySelectorAll("[data-bloom-level]").forEach((button) => {
-  button.addEventListener("click", (event) => {
-    event.stopPropagation();
-    setBloomLevel(Number(button.dataset.bloomLevel));
-  });
-});
-document.addEventListener("pointerdown", (event) => {
-  if (!el.bloomMenu || el.bloomMenu.classList.contains("hidden")) return;
-  if (el.bloomMenu.contains(event.target) || el.bloomMenuBtn?.contains(event.target)) return;
-  closeBloomMenu();
-});
 el.envBtn?.addEventListener("click", () => {
   const open = el.envPanel.classList.contains("hidden");
   el.envPanel.classList.toggle("hidden", !open);
@@ -4507,7 +4225,6 @@ el.downloadCode.addEventListener("click", () => {
 applyLightPreset("studio");
 applyScenePreset("none");
 if (el.ssaoToggle) el.ssaoToggle.checked = ssaoEnabled;
-syncBloomUi();
 resize();
 
 tick();

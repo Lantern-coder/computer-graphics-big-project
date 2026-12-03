@@ -16,7 +16,6 @@
 - **剖切自动扫描**：`#sectionScan` 用 `requestAnimationFrame` 让 `sectionRatio` 往复移动；2.5D 面板限制在 55%–94% 区间，避免剖切到整块消失；手动滑杆、关闭剖切、切视图、加载新模型自动停止
 - **工程图 / 技术图纸**：`#blueprintBtn` 切换 `blueprint-mode` 深蓝网格底、浅色实体与 `EdgesGeometry` 青色特征边线；边线材质同步 `clippingPlanes`，剖切时一起裁掉；新增正交相机、`L/D/H` 尺寸线与 CSS2D 标注、比例尺、标题栏、隐藏虚线层、顶面中心线
 - **悬停应力探针**：`Raycaster` 命中 2.5D 面板后 `worldToLocal`，按 `domain_mm` 与 `meta.shape=[ny,nx]` 采样 `stress_field.bin` 原始 uint8（`stressField.bytes`），浮层显示相对 Mises 百分比；无真实场、切视图、进入工程图时隐藏
-- **选择性应力泛光**：独立 `bloomRenderer + bloomScene`，只把高于阈值的应力三角面送进 `UnrealBloomPass`，CSS `screen` 叠回主画布；主 renderer 保持 `alpha:true`，开启泛光不改变舞台透明背景；Bloom target `HalfFloatType + samples:4`
 - **SSAO / 接触阴影**：独立白色底深度采样 SSAO 画布，`multiply` 叠回主画布；`CanvasTexture` 径向渐变接触阴影随 bbox 自适应，工程图模式隐藏
 - **环境光预设**：`LIGHT_PRESETS` 的“工作室 / 阴天 / 暖光”三套环境强度、三向灯、曝光、雾色与阴影参数，侧边工具面板一键切换
 - **已有模型一键补跑优化**：未优化 run 的工具条新增“运行拓扑优化”，复用 `/api/runs/{id}/reoptimize`，不重新解析提示词/重建几何；完成后自动切到 2.5D 面板
@@ -25,13 +24,18 @@
 
 - **原模型示意云图不再伪装成应力场**：`stressFieldAvailable()` 先检查 2.5D 面板是否有 `stress_field.bin`；原模型/旧 run 点「应力云图」不再绘制径向热斑/高度渐变，改为提示先补跑优化并切到 2.5D 面板；无真实场时图例隐藏色标，避免把示意读成应力集中。
 
+### 变更
+
+- **移除泛光**：删除工具栏泛光入口与四态菜单、独立 `bloomRenderer + bloomScene + EffectComposer`、高应力 glow mesh、CSS 叠层和相关状态；保留环境光、SSAO、背景环境、剖切与工程图。
+
 ### 验证
 
 - `pytest` **92 条**全绿（新增 `test_stress_field.py` 3 条 + 完整装配应力文件断言）；`ruff check src tests` 通过
 - 桌 1200×600：`stress_field_shape=[40,80]`、`peak_relative≈0.399835`、`clip_relative≈0.086199`；质量 −31.8658%、挠度 +6.0%、二次校核 **1.709%** 通过
 - `npm run build` 通过；浏览器实测：真实应力云图呈四角→中心的 X 形高应力带与中心环状带；面板竖切可见内部拓扑且切口有实体封口；原模型水平切可见桌面切口；未优化 run 点“运行拓扑优化”后原地生成 2.5D 面板并自动切换；原模型点「应力云图」只弹提示、不再出现示意热斑；真实图例显示相对量而非伪 MPa
 - 2026-12-02 端到端补测（Chrome + Playwright 1280×960）：悬停面板中心探针 20%、高应力端部 100%；工程图模式显示网格/浅色实体/青色边线并在退出后回到应力视图；剖切自动扫描在面板模式限制 55%–94%，手动拖滑杆立即停止；控制台无报错
-- 2026-12-02 图形学增强补测：选择性泛光在 2.5D 面板打开后只在红色高应力端部出现小范围光晕，高亮端部强度 0.34；把舞台背景临时改为亮色渐变，Bloom 前后背景采样像素 `(205,36,89)` 保持不变，`bloom_bg_diff` 平均约 `[0.02,0.04,0.03]`；正交工程图显示 `L 1200 mm / D 600 mm / H 38 mm`、比例尺 `300 mm / 1 : 3`、标题栏 `WF-2024531206`，剖切状态下模型与边线同步裁切；三套环境光预设切换后背景、色温、曝光可见差异；SSAO 开启/关闭在模型边缘有可测差异（`ssao_diff` 约 `[2.09,2.52,3.01]`），白色底 SSAO 画布不改变透明背景；控制台无 error，仅 GPU `ReadPixels` 性能提示
+- 2026-12-02 图形学增强补测：正交工程图显示 `L 1200 mm / D 600 mm / H 38 mm`、比例尺 `300 mm / 1 : 3`、标题栏 `WF-2024531206`，剖切状态下模型与边线同步裁切；三套环境光预设切换后背景、色温、曝光可见差异；SSAO 开启/关闭在模型边缘有可测差异（`ssao_diff` 约 `[2.09,2.52,3.01]`），白色底 SSAO 画布不改变透明背景；控制台无 error，仅 GPU `ReadPixels` 性能提示
+- 2026-12-03 移除泛光后：`npm run build` 通过；Chrome + Playwright 在 1918/1280 宽度确认工具栏无泛光入口、页面无 `.bloom-canvas`，环境光面板与室内背景正常，控制台无报错
 
 ### 口径
 
