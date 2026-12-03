@@ -299,7 +299,7 @@ svg polygon { fill: currentColor; stroke: none; }
 }
 .model-heading h1 { margin: 0; font-size: 29px; line-height: 1.1; letter-spacing: 0.4px; font-weight: 650; }
 .model-heading p { margin: 7px 0 0; color: var(--muted); font-size: 12.5px; }
-.stage-head-right { display: flex; align-items: center; gap: 14px; }
+.stage-head-right { display: flex; align-items: center; gap: 14px; flex-shrink: 0; }
 .ghost-btn {
   display: inline-flex; align-items: center; gap: 7px;
   border: 1px solid #22344f; border-radius: 10px;
@@ -817,6 +817,17 @@ svg polygon { fill: currentColor; stroke: none; }
 .opt3d-status { margin-top: 7px; font-size: 10px; line-height: 1.5; color: #8fa5bf; }
 .opt3d-status.warn { color: #fca5a5; }
 .opt3d-hint { margin-top: 5px; font-size: 9.5px; line-height: 1.45; color: #667b95; }
+.opt3d-metrics {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  margin-top: 7px; padding: 7px 9px; border-radius: 7px;
+  background: rgba(8, 20, 34, 0.6); border: 1px solid rgba(38, 58, 86, 0.55);
+  font-size: 10.5px; color: #b7c9dd; font-variant-numeric: tabular-nums;
+}
+.opt3d-metrics b { font-size: 12px; color: #facc15; }
+.opt3d-metrics b.warn { color: #facc15; }
+.opt3d-metrics b.good { color: #6ee7b7; }
+.opt3d-line { margin-top: 5px; font-size: 9.5px; color: #7188a4; font-variant-numeric: tabular-nums; line-height: 1.45; }
+.opt3d-warning { margin-top: 5px; font-size: 9.5px; line-height: 1.45; color: #fbbf24; }
 
 .code-card .panel-head { padding-right: 14px; }
 .code-actions { display: flex; align-items: center; gap: 5px; }
