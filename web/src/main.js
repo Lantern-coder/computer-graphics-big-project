@@ -152,6 +152,14 @@ bloomRenderer.domElement.className = "bloom-canvas hidden";
 el.canvas.appendChild(bloomRenderer.domElement);
 
 const bloomScene = new THREE.Scene();
+const BLOOM_TUNING = {
+  strength: 0.95,
+  radius: 0.65,
+  threshold: 0.32,
+  stressThreshold: 0.82,
+  glowOpacity: 0.72,
+  colorBoost: 1.35,
+};
 const bloomTarget = new THREE.WebGLRenderTarget(1, 1, {
   type: THREE.HalfFloatType,
   samples: 4,
@@ -161,7 +169,12 @@ bloomComposer.setPixelRatio(1);
 const bloomRenderPass = new RenderPass(bloomScene, camera);
 bloomRenderPass.clearColor = new THREE.Color(0x000000);
 bloomRenderPass.clearAlpha = 1;
-const selectiveBloomPass = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.34, 0.22, 0.5);
+const selectiveBloomPass = new UnrealBloomPass(
+  new THREE.Vector2(1, 1),
+  BLOOM_TUNING.strength,
+  BLOOM_TUNING.radius,
+  BLOOM_TUNING.threshold,
+);
 const bloomOutputPass = new OutputPass();
 bloomComposer.addPass(bloomRenderPass);
 bloomComposer.addPass(selectiveBloomPass);
@@ -1093,7 +1106,7 @@ function buildBloomGlow() {
   const positions = [];
   const normals = [];
   const colors = [];
-  const threshold = 0.84;
+  const threshold = BLOOM_TUNING.stressThreshold;
   const ids = [0, 0, 0];
   for (let tri = 0; tri < triangleCount; tri += 1) {
     for (let k = 0; k < 3; k += 1) ids[k] = index ? index.getX(tri * 3 + k) : tri * 3 + k;
@@ -1101,7 +1114,7 @@ function buildBloomGlow() {
     const value = (values[0] + values[1] + values[2]) / 3;
     if (value < threshold) continue;
     const color = turboColor(value);
-    color.multiplyScalar(1.12);
+    color.multiplyScalar(BLOOM_TUNING.colorBoost);
     for (const id of ids) {
       positions.push(position.getX(id), position.getY(id), position.getZ(id));
       if (normal) normals.push(normal.getX(id), normal.getY(id), normal.getZ(id));
@@ -1119,7 +1132,7 @@ function buildBloomGlow() {
   const mat = new THREE.MeshBasicMaterial({
     vertexColors: true,
     transparent: true,
-    opacity: 0.48,
+    opacity: BLOOM_TUNING.glowOpacity,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     toneMapped: false,
@@ -3996,3 +4009,5 @@ const initialRun = new URLSearchParams(window.location.search).get("run");
 if (initialRun) {
   loadExisting(initialRun).catch((err) => bubble(`加载历史结果失败：${err.message}`, "bot"));
 }
+
+
