@@ -803,20 +803,20 @@ svg polygon { fill: currentColor; stroke: none; }
 .modify-line { margin-top: 4px; font-size: 10px; color: #7fbfb6; }
 
 .opt3d-section { margin-top: 10px; padding-bottom: 12px; }
-.opt3d-copy { margin: 0 0 8px; font-size: 10px; line-height: 1.55; color: #7e91aa; }
+.opt3d-copy { margin: 0 0 9px; font-size: 11px; line-height: 1.6; color: #8da1ba; }
 .opt3d-btn {
   width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
   border: 1px solid rgba(94, 234, 212, 0.32); border-radius: 9px;
   background: linear-gradient(135deg, rgba(45, 212, 191, 0.16), rgba(56, 189, 248, 0.1));
   color: #d8fffa; padding: 9px 11px; font-size: 12px; font-weight: 600; cursor: pointer;
 }
-.opt3d-btn small { color: #7dd3c7; font-size: 9.5px; font-weight: 400; }
+.opt3d-btn small { color: #7dd3c7; font-size: 10px; font-weight: 400; }
 .opt3d-btn:hover:not(:disabled) { border-color: rgba(94, 234, 212, 0.7); background: linear-gradient(135deg, rgba(45, 212, 191, 0.24), rgba(56, 189, 248, 0.16)); }
 .opt3d-btn:disabled { opacity: 0.55; cursor: wait; }
 .opt3d-btn.volume-open-btn { margin-top: 7px; background: rgba(20, 47, 66, 0.68); }
-.opt3d-status { margin-top: 7px; font-size: 10px; line-height: 1.5; color: #8fa5bf; }
+.opt3d-status { margin-top: 7px; font-size: 10.5px; line-height: 1.5; color: #8fa5bf; }
 .opt3d-status.warn { color: #fca5a5; }
-.opt3d-hint { margin-top: 5px; font-size: 9.5px; line-height: 1.45; color: #667b95; }
+.opt3d-hint { margin-top: 5px; font-size: 10px; line-height: 1.5; color: #7188a4; }
 .opt3d-metrics {
   display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
   margin-top: 7px; padding: 7px 9px; border-radius: 7px;
@@ -827,8 +827,8 @@ svg polygon { fill: currentColor; stroke: none; }
 .opt3d-metrics b.warn { color: #facc15; }
 .opt3d-metrics b.good { color: #6ee7b7; }
 .opt3d-metrics b.neutral { color: #93c5fd; }
-.opt3d-line { margin-top: 5px; font-size: 9.5px; color: #7188a4; font-variant-numeric: tabular-nums; line-height: 1.45; }
-.opt3d-warning { margin-top: 5px; font-size: 9.5px; line-height: 1.45; color: #fbbf24; }
+.opt3d-line { margin-top: 6px; font-size: 10px; color: #7188a4; font-variant-numeric: tabular-nums; line-height: 1.45; }
+.opt3d-warning { margin-top: 6px; font-size: 10px; line-height: 1.5; color: #fbbf24; }
 
 .code-card .panel-head { padding-right: 14px; }
 .code-actions { display: flex; align-items: center; gap: 5px; }

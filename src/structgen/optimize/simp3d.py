@@ -179,16 +179,57 @@ def _panel_meshes(spec: SpecModel) -> list[Any]:
     return panels
 
 
+def _column_block(
+    cx: float, cy: float, a: float, b: float, nx: int, ny: int, dx: float, dy: float, span_mm: float
+) -> set[tuple[int, int]]:
+    """把构件中心映射为 1–3 格见方的体素列，尽量贴近原始截面尺寸。"""
+    n = max(1, min(3, int(round(float(span_mm) / max(min(dx, dy), 1e-9)))))
+    i0 = min(max(int(round((cx + a / 2) / dx - n / 2.0)), 0), nx - 1)
+    j0 = min(max(int(round((cy + b / 2) / dy - n / 2.0)), 0), ny - 1)
+    out: set[tuple[int, int]] = set()
+    for di in range(n):
+        for dj in range(n):
+            out.add((min(i0 + di, nx - 1), min(j0 + dj, ny - 1)))
+    return out
+
+
 def _chair_leg_columns(spec: ChairSpec, a: float, b: float, nx: int, ny: int, dx: float, dy: float) -> list[tuple[int, int]]:
-    """把四条椅腿的中心映射到体素列；每腿取一格，避免粗网格把腿摊成厚板。"""
+    """把四条椅腿的中心映射到体素列；按腿截面取 1–3 格见方，避免粗网格把腿摊成厚板。"""
     w, d, leg_w = spec.seat_width_mm, spec.seat_depth_mm, spec.leg_section_mm
     inset = min(leg_w / 2 + 25.0, min(w, d) / 4)
     out: set[tuple[int, int]] = set()
     for cx in (-(w / 2 - inset), w / 2 - inset):
         for cy in (-(d / 2 - inset), d / 2 - inset):
+            out |= _column_block(cx, cy, a, b, nx, ny, dx, dy, leg_w)
+    return sorted(out)
+
+
+def _table_leg_columns(spec: TableSpec, a: float, b: float, nx: int, ny: int, dx: float, dy: float) -> list[tuple[int, int]]:
+    """桌腿按真实腿位取体素列；补齐到地面与桌面下缘后再和面板并成单件。"""
+    inset = min(max(spec.leg_section_mm / 2 + 30.0, spec.leg_section_mm / 2 + 20.0), min(a, b) / 4)
+    out: set[tuple[int, int]] = set()
+    for cx, cy in leg_positions(spec.leg_count, spec.span_mm, spec.depth_mm, inset):
+        out |= _column_block(cx, cy, a, b, nx, ny, dx, dy, spec.leg_section_mm)
+    return sorted(out)
+
+
+def _bridge_pier_columns(spec: BridgeSpec, a: float, b: float, nx: int, ny: int, dx: float, dy: float) -> list[tuple[int, int]]:
+    """桥墩按实际墩位取体素列；两端/整宽桥墩补齐到地面和桥面下缘。"""
+    pier_t = min(max(40.0, spec.span_mm * 0.03), 140.0)
+    out: set[tuple[int, int]] = set()
+    if spec.pier_count == 4:
+        inset = pier_t / 2 + 10.0
+        for cx in (-(spec.span_mm / 2 - inset), spec.span_mm / 2 - inset):
+            for cy in (-(spec.width_mm / 2 - inset), spec.width_mm / 2 - inset):
+                out |= _column_block(cx, cy, a, b, nx, ny, dx, dy, pier_t)
+    else:
+        n = max(spec.pier_count, 1)
+        step = (spec.span_mm - pier_t) / max(n - 1, 1) if n > 1 else 0.0
+        for idx in range(n):
+            cx = -spec.span_mm / 2 + pier_t / 2 + idx * step
             i = min(max(int(round((cx + a / 2) / dx - 0.5)), 0), nx - 1)
-            j = min(max(int(round((cy + b / 2) / dy - 0.5)), 0), ny - 1)
-            out.add((i, j))
+            for j in range(ny):
+                out.add((i, j))
     return sorted(out)
 
 
@@ -670,6 +711,11 @@ def _voxel_surface_mesh(
         panel_mesh.export(panel_stl)
     lower_volume = float(active.sum()) * dx * dy * dz
     total_volume = union_volume if union_volume is not None else lower_volume + panel_volume
+    try:
+        parts = len(mesh.split(only_watertight=False))
+    except Exception:  # noqa: BLE001 - 连通性统计失败时只保留 body_count
+        parts = int(mesh.body_count)
+    mesh_min_z = float(mesh.bounds[0][2])
     return {
         "optimized_stl": str(stl),
         "optimized_glb": str(glb) if glb else None,
@@ -682,11 +728,19 @@ def _voxel_surface_mesh(
         "mesh_volume_method": "union" if union_volume is not None else "sum",
         "mesh_triangles": int(len(mesh.faces)),
         "mesh_watertight": bool(mesh.is_watertight),
+        "mesh_connected": bool(int(mesh.body_count) == 1),
+        "mesh_body_count": int(mesh.body_count),
+        "mesh_parts": int(parts),
+        "mesh_grounded": bool(mesh_min_z <= max(float(dz) * 0.5, 1.0)),
+        "mesh_min_z_mm": round(mesh_min_z, 1),
+        "mesh_max_z_mm": round(float(mesh.bounds[1][2]), 1),
         "mesh_filled_fraction": round(float(active.mean()), 3),
         "mesh_active_voxels": int(active.sum()),
         "mesh_column_fill": bool(fill_columns or support_columns),
         "mesh_size_mm": [round(a, 1), round(b, 1), round(c, 1)],
         "mesh_threshold_used": round(float(threshold_used), 3),
+        "mesh_regularized": bool(support_columns),
+        "support_columns_count": int(len(support_columns)) if support_columns else 0,
     }
 
 
@@ -721,6 +775,10 @@ def optimize3d(
     support_columns: list[tuple[int, int]] | None = None
     if isinstance(spec, ChairSpec):
         support_columns = _chair_leg_columns(spec, a, b, nx, ny, dx, dy)
+    elif isinstance(spec, TableSpec):
+        support_columns = _table_leg_columns(spec, a, b, nx, ny, dx, dy)
+    elif isinstance(spec, BridgeSpec):
+        support_columns = _bridge_pier_columns(spec, a, b, nx, ny, dx, dy)
     coords = _coords(a, b, c, nx, ny, nz, dx, dy, dz)
     fixed, F, load_notes = _boundary_conditions(spec, 3 * len(coords), coords, nx, ny, nz, dx, dy, dz, top_z)
 
@@ -789,16 +847,19 @@ def optimize3d(
     if isinstance(spec, TableSpec):
         note = (
             "整桌粗网格 3D SIMP：保留桌面板，只优化桌腿支撑；"
+            "桌腿按腿位取列并沿高度补齐到地面和桌面下缘，支撑与桌面并成单件；"
             "体素表面未做平滑，质量按体素体积估算，不能当可制造最终家具或减重结论。"
         )
     elif isinstance(spec, ChairSpec):
         note = (
             "整椅粗网格 3D SIMP：保留座面/靠背，只优化座面以下的支撑；"
+            "椅腿按四条腿位取列并沿高度补齐到地面和座面下缘，支撑与面板并成单件；"
             "体素表面未做平滑，质量按体素体积估算，不能当可制造最终家具或减重结论。"
         )
     elif isinstance(spec, BridgeSpec):
         note = (
             "整桥粗网格 3D SIMP：保留桥面，只优化桥墩/支撑；"
+            "桥墩按墩位取整宽列并沿高度补齐到地面和桥面下缘，支撑与桥面并成单件；"
             "体素表面未做平滑，质量按体素体积估算，不能当可制造桥梁或减重结论。"
         )
     elif isinstance(spec, ShelfSpec):
@@ -812,9 +873,11 @@ def optimize3d(
             "整件粗网格 3D SIMP：保留面板，只优化其下的支撑结构；"
             "体素表面未做平滑，质量按体素体积估算，不能当可制造最终家具或减重结论。"
         )
-    if mesh_info["mesh_column_fill"]:
+    if mesh_info.get("mesh_connected") and mesh_info.get("mesh_grounded"):
+        note += "概念件为单件连通并落地。"
+    elif mesh_info["mesh_column_fill"]:
         if isinstance(spec, ChairSpec):
-            note += "椅腿按四条腿位各取一列并竖向补齐，以保证座面到地面的连续支撑。"
+            note += "椅腿按四条腿位取列并竖向补齐。"
         elif isinstance(spec, ShelfSpec):
             note += "置物架支撑柱按 SIMP 主传力列沿高度补齐，层板保留。"
     return {

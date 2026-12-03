@@ -10,7 +10,7 @@ import trimesh
 
 from structgen.api import optimize3d_jobs
 from structgen.optimize.simp3d import _save_density_volume, hex8_stiffness, optimize3d
-from structgen.schema import ChairSpec, ShelfSpec, TableSpec
+from structgen.schema import BridgeSpec, ChairSpec, ShelfSpec, TableSpec
 
 
 def test_hex8_stiffness_has_six_rigid_modes() -> None:
@@ -54,6 +54,9 @@ def test_optimize3d_small_table_exports_mesh(tmp_path: Path) -> None:
     assert trimesh.load(panel_stl).volume > 0
     assert result["mesh_lower_volume_mm3"] > 0
     assert result["mass_after_g"] > 0
+    assert result["mesh_connected"] is True
+    assert result["mesh_grounded"] is True
+    assert result["mesh_body_count"] == 1
     assert Path(result["density_png"]).exists()
     volume = result["density_volume"]
     assert Path(volume["bin"]).exists()
@@ -97,7 +100,36 @@ def test_optimize3d_chair_fills_leg_columns(tmp_path: Path) -> None:
     assert result["mesh_column_fill"] is True
     nz = result["grid"][2]
     assert result["mesh_active_voxels"] == 4 * nz
-    assert "椅腿按四条腿位各取一列" in result["note"]
+    assert "椅腿按四条腿位" in result["note"]
+    assert result["mesh_connected"] is True
+    assert result["mesh_grounded"] is True
+
+
+def test_optimize3d_bridge_fills_piers_to_ground_and_deck(tmp_path: Path) -> None:
+    spec = BridgeSpec(
+        span_mm=600,
+        width_mm=300,
+        height_mm=300,
+        deck_thickness_mm=25,
+        pier_count=2,
+        truss=False,
+        load_kg=100,
+    )
+    result = optimize3d(
+        spec,
+        {},
+        tmp_path,
+        mass_total_g=3000,
+        model_volume_mm3=6_000_000,
+        voxel_mm=60,
+        iterations=5,
+    )
+    assert result["mesh_column_fill"] is True
+    ny, nz = result["grid"][1], result["grid"][2]
+    assert result["mesh_active_voxels"] == 2 * ny * nz
+    assert result["mesh_connected"] is True
+    assert result["mesh_grounded"] is True
+    assert "桥墩按墩位取整宽列" in result["note"]
 
 
 def test_optimize3d_shelf_preserves_boards_and_continuous_posts(tmp_path: Path) -> None:
@@ -125,6 +157,8 @@ def test_optimize3d_shelf_preserves_boards_and_continuous_posts(tmp_path: Path) 
     assert result["mesh_active_voxels"] == 4 * result["grid"][2]
     assert result["mesh_union_volume_mm3"] is not None
     assert result["mesh_union_volume_mm3"] < result["mesh_lower_volume_mm3"] + result["mesh_panel_volume_mm3"]
+    assert result["mesh_connected"] is True
+    assert result["mesh_grounded"] is True
     panel_stl = Path(result["panel_stl"])
     assert panel_stl.exists()
     assert trimesh.load(panel_stl).volume > 0
