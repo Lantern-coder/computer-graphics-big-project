@@ -132,7 +132,7 @@ configs/         默认配置、材料库、提示词版本
 - **剖切自动扫描**：剖切面板新增“自动扫描”，`requestAnimationFrame` 让剖切面在有效区间内往复移动（2.5D 面板收窄到 55%–94%，避免整块消失），手动拖滑杆/关闭剖切/切视图/加载新模型时自动停止。
 - **工程图 / 技术图纸**：工具条“工程图”切换深蓝网格底 + 浅色实体 + `EdgesGeometry` 青色特征边线；新增正交相机切换、`L/D/H` 尺寸线与 CSS2D 标注、比例尺、标题栏（图名/图号/比例/日期）、隐藏虚线层和顶面中心线；剖切裁剪同样作用于实体、边线与标注。
 - **悬停应力探针**：在 2.5D 面板应力视图里用 `Raycaster` 把指针命中点转到局部坐标，按 `domain_mm` 与 `shape=[ny,nx]` 采样 `stress_field.bin` 的 uint8 相对 Mises，指针旁浮层显示百分比；只在真实应力场可用时出现。
-- **选择性泛光 / 保留透明背景**：不再走主 `EffectComposer`，而是独立 `bloomRenderer + bloomScene` 只裁剪出高于阈值的高应力三角面做 `UnrealBloomPass`，再用 CSS `screen` 叠回主画布；主 renderer 保持 `alpha:true`，开启泛光不会把舞台背景变成深色底图。Bloom target 使用 `HalfFloatType + samples:4`，主 renderer 保留 `antialias:true`。
+- **选择性泛光 / 保留透明背景**：不再走主 `EffectComposer`，而是独立 `bloomRenderer + bloomScene` 只裁剪出高于阈值的高应力三角面做 `UnrealBloomPass`，再用 CSS `screen` 叠回主画布；主 renderer 保持 `alpha:true`，开启泛光不会把舞台背景变成深色底图。Bloom target 使用 `HalfFloatType + samples:4`，主 renderer 保留 `antialias:true`。工具栏泛光按钮右侧箭头提供“关闭 / 弱 / 中 / 强”四态，其中三档强度只改渲染参数，不改变应力数据。
 - **SSAO / 接触阴影**：独立白色底 SSAO 画布（深度采样，8 方向 × 3 半径），用 `multiply` 叠回主画布，白底不改变透明背景；另加 `CanvasTexture` 径向渐变接触阴影平面，随模型 bbox 自动定位缩放，工程图模式自动隐藏。
 - **环境光预设**：`LIGHT_PRESETS` 提供“工作室 / 阴天 / 暖光”三套参数（环境强度、三向灯、曝光、雾色、阴影透明度与舞台背景），侧边工具面板一键切换；工程图模式下也可用。
 

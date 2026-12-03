@@ -68,6 +68,9 @@ const el = {
   sectionScan: document.getElementById("sectionScan"),
   blueprintBtn: document.getElementById("blueprintBtn"),
   bloomBtn: document.getElementById("bloomBtn"),
+  bloomLevelLabel: document.getElementById("bloomLevelLabel"),
+  bloomMenuBtn: document.getElementById("bloomMenuBtn"),
+  bloomMenu: document.getElementById("bloomMenu"),
   envBtn: document.getElementById("envBtn"),
   envPanel: document.getElementById("envPanel"),
   envClose: document.getElementById("envClose"),
@@ -152,14 +155,14 @@ bloomRenderer.domElement.className = "bloom-canvas hidden";
 el.canvas.appendChild(bloomRenderer.domElement);
 
 const bloomScene = new THREE.Scene();
-const BLOOM_TUNING = {
-  strength: 0.95,
-  radius: 0.65,
-  threshold: 0.32,
-  stressThreshold: 0.82,
-  glowOpacity: 0.72,
-  colorBoost: 1.35,
-};
+const BLOOM_LEVELS = [
+  null,
+  { label: "弱", strength: 0.55, radius: 0.38, threshold: 0.4, stressThreshold: 0.84, glowOpacity: 0.52, colorBoost: 1.18 },
+  { label: "中", strength: 0.78, radius: 0.52, threshold: 0.36, stressThreshold: 0.83, glowOpacity: 0.64, colorBoost: 1.28 },
+  { label: "强", strength: 0.95, radius: 0.65, threshold: 0.32, stressThreshold: 0.82, glowOpacity: 0.72, colorBoost: 1.35 },
+];
+const DEFAULT_BLOOM_LEVEL = 2;
+const BLOOM_TUNING = { ...BLOOM_LEVELS[DEFAULT_BLOOM_LEVEL] };
 const bloomTarget = new THREE.WebGLRenderTarget(1, 1, {
   type: THREE.HalfFloatType,
   samples: 4,
@@ -484,6 +487,7 @@ let blueprintDimGroup = null;
 let blueprintHiddenEdges = null;
 let blueprintCenterLines = null;
 let bloomEnabled = false;
+let bloomLevel = DEFAULT_BLOOM_LEVEL;
 let bloomGlowKey = "";
 let sectionScanning = false;
 let sectionScanRaf = 0;
@@ -1163,15 +1167,82 @@ function refreshSelectiveBloom() {
   return visible;
 }
 
+function applyBloomTuning(level = bloomLevel) {
+  const preset = BLOOM_LEVELS[level] || BLOOM_LEVELS[DEFAULT_BLOOM_LEVEL];
+  BLOOM_TUNING.strength = preset.strength;
+  BLOOM_TUNING.radius = preset.radius;
+  BLOOM_TUNING.threshold = preset.threshold;
+  BLOOM_TUNING.stressThreshold = preset.stressThreshold;
+  BLOOM_TUNING.glowOpacity = preset.glowOpacity;
+  BLOOM_TUNING.colorBoost = preset.colorBoost;
+  selectiveBloomPass.strength = preset.strength;
+  selectiveBloomPass.radius = preset.radius;
+  selectiveBloomPass.threshold = preset.threshold;
+  bloomGlowKey = "";
+}
+
+function syncBloomUi() {
+  const preset = bloomEnabled ? BLOOM_LEVELS[bloomLevel] : null;
+  if (el.bloomBtn) el.bloomBtn.classList.toggle("active", bloomEnabled);
+  if (el.bloomMenuBtn) el.bloomMenuBtn.classList.toggle("active", bloomEnabled);
+  if (el.bloomLevelLabel) {
+    el.bloomLevelLabel.textContent = preset ? `泛光 · ${preset.label}` : "泛光";
+  }
+  if (el.bloomBtn) {
+    el.bloomBtn.title = preset
+      ? `泛光：${preset.label}（点击关闭）`
+      : "高应力区域泛光";
+  }
+  el.bloomMenu?.querySelectorAll("[data-bloom-level]").forEach((button) => {
+    const level = Number(button.dataset.bloomLevel);
+    button.classList.toggle("active", bloomEnabled ? level === bloomLevel : level === 0);
+  });
+}
+
+function closeBloomMenu() {
+  if (!el.bloomMenu) return;
+  el.bloomMenu.classList.add("hidden");
+  el.bloomMenu.hidden = true;
+  el.bloomMenuBtn?.setAttribute("aria-expanded", "false");
+}
+
+function toggleBloomMenu() {
+  if (!el.bloomMenu) return;
+  const open = el.bloomMenu.classList.contains("hidden");
+  el.bloomMenu.classList.toggle("hidden", !open);
+  el.bloomMenu.hidden = !open;
+  el.bloomMenuBtn?.setAttribute("aria-expanded", String(open));
+}
+
+function setBloomLevel(level) {
+  const next = Math.max(0, Math.min(BLOOM_LEVELS.length - 1, Number(level) || 0));
+  if (next > 0 && (!stressFieldUsable() || currentView !== "stress")) {
+    toast("泛光只作用于真实应力场：先运行 2.5D 拓扑优化并切到应力云图");
+    return;
+  }
+  bloomLevel = next;
+  bloomEnabled = next > 0;
+  applyBloomTuning(next || DEFAULT_BLOOM_LEVEL);
+  disposeBloomGlow();
+  syncBloomUi();
+  refreshSelectiveBloom();
+  renderFrame();
+  closeBloomMenu();
+}
+
 function setBloomEnabled(on) {
   if (on && (!stressFieldUsable() || currentView !== "stress")) {
     toast("泛光只作用于真实应力场：先运行 2.5D 拓扑优化并切到应力云图");
     return;
   }
+  if (on && bloomLevel === 0) bloomLevel = DEFAULT_BLOOM_LEVEL;
   bloomEnabled = Boolean(on);
-  el.bloomBtn.classList.toggle("active", bloomEnabled);
+  applyBloomTuning(bloomLevel);
+  disposeBloomGlow();
+  syncBloomUi();
   refreshSelectiveBloom();
   renderFrame();
+  closeBloomMenu();
 }
 
 function renderBloomOverlay(cameraForFrame) {
@@ -3344,9 +3415,10 @@ function switchView(view) {
   if (view !== "model" && blueprintMode) setBlueprintMode(false, false);
   if (view !== "model") stopSectionScan();
   if (view !== "stress") hideStressProbe();
+  closeBloomMenu();
   if (view !== "stress" && bloomEnabled) {
     bloomEnabled = false;
-    el.bloomBtn.classList.remove("active");
+    syncBloomUi();
   }
   if (view !== "model" && processOpen) closeProcess();
   currentView = view;
@@ -3878,6 +3950,21 @@ el.sectionSlider?.addEventListener("input", (e) => {
 el.sectionScan?.addEventListener("click", toggleSectionScan);
 el.blueprintBtn?.addEventListener("click", () => setBlueprintMode(!blueprintMode));
 el.bloomBtn?.addEventListener("click", () => setBloomEnabled(!bloomEnabled));
+el.bloomMenuBtn?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  toggleBloomMenu();
+});
+el.bloomMenu?.querySelectorAll("[data-bloom-level]").forEach((button) => {
+  button.addEventListener("click", (event) => {
+    event.stopPropagation();
+    setBloomLevel(Number(button.dataset.bloomLevel));
+  });
+});
+document.addEventListener("pointerdown", (event) => {
+  if (!el.bloomMenu || el.bloomMenu.classList.contains("hidden")) return;
+  if (el.bloomMenu.contains(event.target) || el.bloomMenuBtn?.contains(event.target)) return;
+  closeBloomMenu();
+});
 el.envBtn?.addEventListener("click", () => {
   const open = el.envPanel.classList.contains("hidden");
   el.envPanel.classList.toggle("hidden", !open);
@@ -3998,6 +4085,7 @@ el.downloadCode.addEventListener("click", () => {
 /* ---------------- 启动 ---------------- */
 applyLightPreset("studio");
 if (el.ssaoToggle) el.ssaoToggle.checked = ssaoEnabled;
+syncBloomUi();
 resize();
 
 tick();
