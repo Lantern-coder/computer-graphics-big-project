@@ -644,6 +644,21 @@ svg polygon { fill: currentColor; stroke: none; }
 }
 .volume-panel input[type="range"] { width: 100%; accent-color: #2dd4bf; cursor: pointer; }
 .volume-panel output { text-align: right; color: #c7d5e8; font-variant-numeric: tabular-nums; }
+.volume-palette, .volume-actions { display: flex; gap: 4px; margin-top: 8px; }
+.volume-palette button, .volume-chip {
+  flex: 1; min-width: 0; padding: 5px 2px; border-radius: 7px;
+  border: 1px solid #25405e; background: rgba(20, 38, 60, 0.55);
+  color: #8fa7c2; font-size: 9.5px; line-height: 1.2; cursor: pointer;
+}
+.volume-palette button:hover, .volume-chip:hover { border-color: #3e5f83; color: #cfe0f3; }
+.volume-palette button.active, .volume-chip.active {
+  border-color: rgba(45, 212, 191, 0.55); color: #d9fff8;
+  background: rgba(13, 148, 136, 0.18);
+}
+#volumeXray.active {
+  border-color: rgba(245, 158, 11, 0.58); color: #ffe8c2;
+  background: rgba(180, 83, 9, 0.20);
+}
 .volume-meta { margin-top: 8px; padding-top: 7px; border-top: 1px solid #1d3049; line-height: 1.45; color: #7188a4; font-size: 9.5px; }
 
 @media (max-width: 900px) {

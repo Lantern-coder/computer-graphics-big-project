@@ -161,10 +161,19 @@
             </div>
 
             <div id="volumePanel" class="volume-panel hidden" hidden>
-              <div class="volume-head"><strong>3D 概念密度体</strong><span>粗体素 · 仅探索</span></div>
+              <div class="volume-head"><strong>3D 概念密度体</strong><span>传递函数 · 梯度光照</span></div>
               <label>阈值 <input id="volumeThreshold" type="range" min="0" max="0.9" step="0.01" value="0.3" /><output id="volumeThresholdValue">0.30</output></label>
               <label>不透明度 <input id="volumeOpacity" type="range" min="0.1" max="1" step="0.01" value="0.55" /><output id="volumeOpacityValue">0.55</output></label>
               <label>步数 <input id="volumeSteps" type="range" min="48" max="160" step="8" value="96" /><output id="volumeStepsValue">96</output></label>
+              <div id="volumePalette" class="volume-palette" role="group" aria-label="传递函数预设">
+                <button type="button" data-volume-palette="density" class="active" aria-pressed="true">密度</button>
+                <button type="button" data-volume-palette="heat" aria-pressed="false">热力</button>
+                <button type="button" data-volume-palette="amber" aria-pressed="false">琥珀</button>
+              </div>
+              <div class="volume-actions">
+                <button type="button" id="volumeGradient" class="volume-chip active" aria-pressed="true">梯度光照</button>
+                <button type="button" id="volumeXray" class="volume-chip active" aria-pressed="true">X-Ray</button>
+              </div>
               <div id="volumeMeta" class="volume-meta">—</div>
             </div>
 

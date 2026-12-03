@@ -54,6 +54,9 @@ const el = {
   volumeSteps: document.getElementById("volumeSteps"),
   volumeStepsValue: document.getElementById("volumeStepsValue"),
   volumeMeta: document.getElementById("volumeMeta"),
+  volumeXray: document.getElementById("volumeXray"),
+  volumeGradient: document.getElementById("volumeGradient"),
+  volumePalette: document.getElementById("volumePalette"),
   sectionBtn: document.getElementById("sectionBtn"),
   sectionPanel: document.getElementById("sectionPanel"),
   sectionSlider: document.getElementById("sectionSlider"),
@@ -410,6 +413,7 @@ let optimized3dVolumeUrl = null;
 let optimized3dVolumeMetaUrl = null;
 let volumeMesh = null;
 let volumeCage = null;
+let volumeCap = null;
 let volumeTexture = null;
 let volumeMeta = null;
 let volumeUniforms = null;
@@ -417,6 +421,10 @@ let volumeLoading = false;
 let volumeThreshold = 0.3;
 let volumeOpacity = 0.55;
 let volumeSteps = 96;
+let volumePalette = "density";
+let volumeGradient = true;
+let xrayMode = true;
+const VOLUME_PALETTE_INDEX = { density: 0, heat: 1, amber: 2 };
 let densityHistory = null;
 let densityHistoryRun = null;
 let processFrame = 0;
@@ -964,6 +972,30 @@ function showNormalMaterial() {
   if (!currentMesh) return;
   currentMesh.material.dispose();
   currentMesh.material = meshMaterial(currentTint);
+  currentMesh.renderOrder = 0;
+}
+
+function applyXrayMaterial() {
+  if (!currentMesh) return;
+  currentMesh.material.dispose();
+  // 半透明琥珀木壳：不写深度，只提供轮廓与环境反射，让内部密度体可见。
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0xc98a52,
+    metalness: 0.02,
+    roughness: 0.34,
+    transparent: true,
+    opacity: 0.10,
+    depthWrite: false,
+    side: THREE.FrontSide,
+    blending: THREE.NormalBlending,
+    envMapIntensity: 0.9,
+  });
+  applyClipping(mat);
+  mat.emissive = new THREE.Color(0x6b2f0c);
+  mat.emissiveIntensity = 0.55;
+  mat.wireframe = wireframe;
+  currentMesh.material = mat;
+  currentMesh.renderOrder = 9;
 }
 
 function disposeBlueprintAnnotations() {
@@ -1425,7 +1457,7 @@ function disposeSSAOMesh() {
 }
 
 function syncSSAOMesh() {
-  if (!ssaoEnabled || blueprintMode || !currentMesh || !currentMesh.visible) {
+  if (!ssaoEnabled || blueprintMode || currentView === "volume" || !currentMesh || !currentMesh.visible) {
     if (aoRenderer?.domElement) aoRenderer.domElement.classList.add("hidden");
     return false;
   }
@@ -2492,22 +2524,60 @@ const VOLUME_FRAGMENT_SHADER = `
   uniform float uThreshold;
   uniform float uOpacity;
   uniform float uSteps;
+  uniform float uPalette;
+  uniform float uGradient;
+  uniform float uXray;
+  uniform vec3 uVoxelCount;
 
-  vec3 turbo(float t) {
+  vec3 densityPalette(float t) {
     float x = clamp(t, 0.0, 1.0) * 6.0;
-    vec3 c0 = vec3(0.04, 0.02, 0.14);
-    vec3 c1 = vec3(0.08, 0.19, 0.58);
-    vec3 c2 = vec3(0.02, 0.52, 0.82);
-    vec3 c3 = vec3(0.08, 0.80, 0.70);
-    vec3 c4 = vec3(0.64, 0.94, 0.25);
-    vec3 c5 = vec3(0.99, 0.72, 0.09);
-    vec3 c6 = vec3(0.92, 0.14, 0.07);
+    vec3 c0 = vec3(0.02, 0.03, 0.10);
+    vec3 c1 = vec3(0.03, 0.15, 0.38);
+    vec3 c2 = vec3(0.03, 0.36, 0.66);
+    vec3 c3 = vec3(0.05, 0.62, 0.82);
+    vec3 c4 = vec3(0.10, 0.86, 0.78);
+    vec3 c5 = vec3(0.35, 0.98, 0.86);
+    vec3 c6 = vec3(0.50, 0.96, 0.90);
     if (x < 1.0) return mix(c0, c1, x);
     if (x < 2.0) return mix(c1, c2, x - 1.0);
     if (x < 3.0) return mix(c2, c3, x - 2.0);
     if (x < 4.0) return mix(c3, c4, x - 3.0);
     if (x < 5.0) return mix(c4, c5, x - 4.0);
     return mix(c5, c6, x - 5.0);
+  }
+
+  vec3 heatPalette(float t) {
+    float x = clamp(t, 0.0, 1.0);
+    vec3 c0 = vec3(0.01, 0.02, 0.08);
+    vec3 c1 = vec3(0.14, 0.05, 0.36);
+    vec3 c2 = vec3(0.72, 0.08, 0.28);
+    vec3 c3 = vec3(1.00, 0.48, 0.08);
+    vec3 c4 = vec3(1.00, 0.96, 0.78);
+    if (x < 0.25) return mix(c0, c1, x / 0.25);
+    if (x < 0.55) return mix(c1, c2, (x - 0.25) / 0.30);
+    if (x < 0.82) return mix(c2, c3, (x - 0.55) / 0.27);
+    return mix(c3, c4, (x - 0.82) / 0.18);
+  }
+
+  vec3 amberPalette(float t) {
+    float x = clamp(t, 0.0, 1.0);
+    vec3 c0 = vec3(0.03, 0.015, 0.006);
+    vec3 c1 = vec3(0.22, 0.10, 0.03);
+    vec3 c2 = vec3(0.62, 0.34, 0.12);
+    vec3 c3 = vec3(0.96, 0.72, 0.36);
+    vec3 c4 = vec3(1.00, 0.95, 0.78);
+    if (x < 0.25) return mix(c0, c1, x / 0.25);
+    if (x < 0.55) return mix(c1, c2, (x - 0.25) / 0.30);
+    if (x < 0.82) return mix(c2, c3, (x - 0.55) / 0.27);
+    return mix(c3, c4, (x - 0.82) / 0.18);
+  }
+
+  vec3 transfer(float t) {
+    vec3 c = vec3(0.0);
+    if (uPalette < 0.5) c = densityPalette(t);
+    else if (uPalette < 1.5) c = heatPalette(t);
+    else c = amberPalette(t);
+    return c;
   }
 
   float safeDir(float v) {
@@ -2526,6 +2596,27 @@ const VOLUME_FRAGMENT_SHADER = `
     return t1 > max(t0, 0.0);
   }
 
+  float gradientNormal(vec3 p, out vec3 n) {
+    vec3 coord = clamp(p, 0.0, 1.0) * uVoxelCount;
+    ivec3 c = ivec3(floor(coord));
+    ivec3 hi = ivec3(uVoxelCount) - 1;
+    ivec3 lo = ivec3(0);
+    float xp = texelFetch(uVolume, clamp(c + ivec3(1, 0, 0), lo, hi), 0).r;
+    float xm = texelFetch(uVolume, clamp(c - ivec3(1, 0, 0), lo, hi), 0).r;
+    float yp = texelFetch(uVolume, clamp(c + ivec3(0, 1, 0), lo, hi), 0).r;
+    float ym = texelFetch(uVolume, clamp(c - ivec3(0, 1, 0), lo, hi), 0).r;
+    float zp = texelFetch(uVolume, clamp(c + ivec3(0, 0, 1), lo, hi), 0).r;
+    float zm = texelFetch(uVolume, clamp(c - ivec3(0, 0, 1), lo, hi), 0).r;
+    vec3 grad = vec3(xp - xm, yp - ym, zp - zm);
+    float len = length(grad);
+    if (len < 0.004) {
+      n = normalize(vec3(0.35, -0.25, 0.80));
+      return 0.0;
+    }
+    n = -grad / len;
+    return len;
+  }
+
   void main() {
     vec3 ro = vCamLocal;
     vec3 rd = normalize(vLocal - vCamLocal);
@@ -2539,18 +2630,31 @@ const VOLUME_FRAGMENT_SHADER = `
     float alpha = 0.0;
 
     for (int i = 0; i < 160; i++) {
-      if (float(i) >= uSteps || alpha > 0.94) break;
+      if (float(i) >= uSteps || alpha > 0.95) break;
       float t = t0 + (float(i) + 0.5) * dt;
       vec3 p = ro + rd * t;
-      float d = texture(uVolume, p).r;
+      float d = textureLod(uVolume, p, 0.0).r;
       float level = clamp((d - uThreshold) / max(1.0 - uThreshold, 0.001), 0.0, 1.0);
+      vec3 n = vec3(0.35, -0.25, 0.80);
+      float glen = 0.0;
+      if (uGradient > 0.5 || uXray > 0.5) glen = gradientNormal(p, n);
       float a = smoothstep(uThreshold, min(uThreshold + 0.10, 0.98), d);
       a *= uOpacity * (0.28 + 0.72 * level);
+      if (uXray > 0.5) a *= 0.025 + 0.11 * smoothstep(0.02, 0.28, glen);
       if (a > 0.001) {
-        vec3 c = turbo(level);
-        c = mix(c, vec3(1.0, 0.98, 0.90), 0.22 * smoothstep(0.78, 1.0, level));
+        vec3 c = transfer(level);
+        if (uGradient > 0.5) {
+          vec3 viewDir = normalize(vCamLocal - p);
+          float key = max(dot(n, normalize(vec3(-0.45, -0.70, 0.55))), 0.0);
+          float head = max(dot(n, viewDir), 0.0);
+          float shade = 0.25 + 0.40 * key + 0.40 * head;
+          c *= clamp(0.40 + 0.95 * shade, 0.55, 1.45);
+          c += vec3(0.08, 0.14, 0.16) * pow(1.0 - head, 3.0) * level;
+        }
+        c = mix(c, vec3(1.0, 0.98, 0.90), 0.18 * smoothstep(0.78, 1.0, level));
         accum += (1.0 - alpha) * c * a;
         alpha += (1.0 - alpha) * a;
+        if (uXray > 0.5) alpha = min(alpha, 0.60);
       }
     }
 
@@ -2570,6 +2674,7 @@ function disposeVolumeMesh() {
   if (volumeTexture) volumeTexture.dispose();
   volumeMesh = null;
   volumeCage = null;
+  volumeCap = null;
   volumeTexture = null;
   volumeMeta = null;
   volumeUniforms = null;
@@ -2578,6 +2683,7 @@ function disposeVolumeMesh() {
 function buildVolumeMesh(texture, meta) {
   disposeVolumeMesh();
   const [a, b, c] = (meta.domain_mm || [1000, 500, 1000]).map(Number);
+  const shape = (meta.shape || [1, 1, 1]).map((v) => Math.max(Number(v), 1));
   const geometry = new THREE.BoxGeometry(a, b, c, 1, 1, 1);
   // 与 STL 一致：模型坐标 z 从 0 到高度，再整体旋转到 three 的 Y 轴向上。
   geometry.translate(0, 0, c / 2.0);
@@ -2588,6 +2694,10 @@ function buildVolumeMesh(texture, meta) {
     uThreshold: { value: volumeThreshold },
     uOpacity: { value: volumeOpacity },
     uSteps: { value: volumeSteps },
+    uPalette: { value: VOLUME_PALETTE_INDEX[volumePalette] ?? 0 },
+    uGradient: { value: volumeGradient ? 1.0 : 0.0 },
+    uXray: { value: xrayMode ? 1.0 : 0.0 },
+    uVoxelCount: { value: new THREE.Vector3(shape[0], shape[1], shape[2]) },
   };
   const material = new THREE.ShaderMaterial({
     uniforms: volumeUniforms,
@@ -2638,7 +2748,9 @@ function buildVolumeMesh(texture, meta) {
     );
     cap.position.set(0, 0, c + capT / 2);
     cap.renderOrder = 1;
+    cap.visible = !xrayMode;
     volumeMesh.add(cap);
+    volumeCap = cap;
   }
 
   volumeTexture = texture;
@@ -2646,11 +2758,14 @@ function buildVolumeMesh(texture, meta) {
 }
 
 function volumeMetaText(meta) {
+  if (!meta) return "—";
   const shape = (meta.shape || []).join("×");
   const voxel = (meta.voxel_mm || []).map((v) => fmt(Number(v), 0)).join("×");
   const threshold = fmt(Number(meta.threshold ?? 0), 2);
   const regularized = lastReport?.optimize3d?.density_display === "shelf_regularized" ? " · 规则化展示" : "";
-  return `网格 ${shape} · 体素 ${voxel} mm · 阈值 ${threshold}${regularized}`;
+  const palette = { density: "密度青蓝", heat: "热力橙红", amber: "木色琥珀" }[volumePalette] || "密度青蓝";
+  const mode = `${volumeGradient ? "梯度光照" : "普通光照"} · ${palette}${xrayMode ? " · X-Ray 木壳" : ""}`;
+  return `网格 ${shape} · 体素 ${voxel} mm · 阈值 ${threshold}${regularized} · ${mode}`;
 }
 
 async function loadVolumeData(runId) {
@@ -2691,6 +2806,7 @@ async function loadVolumeData(runId) {
 
   volumeThreshold = Math.max(0, Math.min(0.9, Number(meta.threshold ?? 0.3)));
   buildVolumeMesh(texture, meta);
+  syncVolumeControlState();
   if (el.volumeThreshold) el.volumeThreshold.value = String(volumeThreshold);
   if (el.volumeThresholdValue) el.volumeThresholdValue.textContent = fmt(volumeThreshold, 2);
   if (el.volumeMeta) el.volumeMeta.textContent = volumeMetaText(meta);
@@ -2702,19 +2818,70 @@ function updateVolumeUniforms() {
   volumeUniforms.uThreshold.value = volumeThreshold;
   volumeUniforms.uOpacity.value = volumeOpacity;
   volumeUniforms.uSteps.value = volumeSteps;
+  volumeUniforms.uPalette.value = VOLUME_PALETTE_INDEX[volumePalette] ?? 0;
+  volumeUniforms.uGradient.value = volumeGradient ? 1.0 : 0.0;
+  volumeUniforms.uXray.value = xrayMode ? 1.0 : 0.0;
   if (el.volumeThresholdValue) el.volumeThresholdValue.textContent = fmt(volumeThreshold, 2);
   if (el.volumeOpacityValue) el.volumeOpacityValue.textContent = fmt(volumeOpacity, 2);
   if (el.volumeStepsValue) el.volumeStepsValue.textContent = String(Math.round(volumeSteps));
+  if (el.volumeMeta) el.volumeMeta.textContent = volumeMetaText(volumeMeta);
+  updateVolumeLegend();
+  renderFrame();
 }
 
 function updateVolumeLegend() {
   el.legend.classList.add("volume-mode");
   el.legend.classList.remove("optimized-mode", "no-field");
   if (el.legendTitle) el.legendTitle.textContent = "材料密度";
-  if (el.legendNote) el.legendNote.textContent = "体渲染 · 归一化密度";
+  if (el.legendNote) {
+    const palette = { density: "密度青蓝", heat: "热力橙红", amber: "木色琥珀" }[volumePalette] || "密度青蓝";
+    el.legendNote.textContent = `${volumeGradient ? "梯度光照" : "体渲染"} · ${palette}${xrayMode ? " · X-Ray" : ""}`;
+  }
   if (el.legendMax) el.legendMax.textContent = "1.00";
   const first = el.legend.querySelector(".legend-scale span");
   if (first) first.textContent = "0";
+}
+
+function syncVolumeControlState() {
+  el.volumePalette?.querySelectorAll("[data-volume-palette]").forEach((btn) => {
+    const active = btn.dataset.volumePalette === volumePalette;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  });
+  el.volumeGradient?.classList.toggle("active", volumeGradient);
+  el.volumeGradient?.setAttribute("aria-pressed", String(volumeGradient));
+  el.volumeXray?.classList.toggle("active", xrayMode);
+  el.volumeXray?.setAttribute("aria-pressed", String(xrayMode));
+}
+
+function setVolumePalette(palette) {
+  if (!(palette in VOLUME_PALETTE_INDEX)) return;
+  volumePalette = palette;
+  syncVolumeControlState();
+  updateVolumeUniforms();
+}
+
+function setVolumeGradient(on) {
+  volumeGradient = Boolean(on);
+  syncVolumeControlState();
+  updateVolumeUniforms();
+}
+
+function setXrayMode(on) {
+  xrayMode = Boolean(on);
+  syncVolumeControlState();
+  if (currentView !== "volume") return;
+  if (!currentMesh || !volumeMesh) return;
+  if (volumeCap) volumeCap.visible = !xrayMode;
+  if (xrayMode) {
+    currentMesh.visible = true;
+    applyXrayMaterial();
+  } else {
+    currentMesh.visible = false;
+    showNormalMaterial();
+  }
+  frameObject(xrayMode ? [currentMesh, volumeMesh] : volumeMesh);
+  updateVolumeUniforms();
 }
 
 function updateOptimizedLegend() {
@@ -2757,7 +2924,7 @@ async function showVolume(runId = currentRunId) {
     switchView("volume");
     renderModelBar();
     renderMetrics(lastReport);
-    frameObject(volumeMesh);
+    frameObject(xrayMode && currentMesh ? [currentMesh, volumeMesh] : volumeMesh);
     setNav("optimize");
     const shape = (volumeMeta && volumeMeta.shape ? volumeMeta.shape : []).join("×");
     step(`3D 密度体渲染：${shape} 体素 · R8 3D texture · 光线步进`);
@@ -3121,6 +3288,7 @@ function renderModelBar() {
 function refreshMaterial() {
   if (!currentMesh) return;
   if (blueprintMode) applyBlueprintVisual();
+  else if (currentView === "volume" && xrayMode) applyXrayMaterial();
   else if (currentView === "stress") applyStressColors(true);
   else showNormalMaterial();
   updateSectionCap();
@@ -3758,12 +3926,20 @@ function switchView(view) {
     el.volumePanel.hidden = !isVolume;
     el.volumePanel.classList.toggle("hidden", !isVolume);
   }
-  if (currentMesh) currentMesh.visible = !isVolume;
+  if (currentMesh) {
+    const xray = isVolume && xrayMode;
+    currentMesh.visible = !isVolume || xray;
+    currentMesh.renderOrder = xray ? 9 : 0;
+  }
   if (ghostMesh) ghostMesh.visible = !isVolume && showing3d && !wireframe;
   if (volumeMesh) volumeMesh.visible = isVolume;
   if (volumeCage) volumeCage.visible = isVolume;
+  if (volumeCap) volumeCap.visible = isVolume && !xrayMode;
   if (blueprintMode && view === "model") applyBlueprintVisual();
-  else applyStressColors(view === "stress");
+  else if (isVolume) {
+    if (xrayMode) applyXrayMaterial();
+    else showNormalMaterial();
+  } else applyStressColors(view === "stress");
   if (isVolume) updateVolumeLegend();
   else if (view === "model" && (showing3d || showingOptimized)) updateOptimizedLegend();
   else updateLegend();
@@ -4324,6 +4500,12 @@ el.volumeSteps.addEventListener("input", (e) => {
   volumeSteps = Number(e.target.value);
   updateVolumeUniforms();
 });
+el.volumePalette?.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-volume-palette]");
+  if (btn) setVolumePalette(btn.dataset.volumePalette);
+});
+el.volumeGradient?.addEventListener("click", () => setVolumeGradient(!volumeGradient));
+el.volumeXray?.addEventListener("click", () => setXrayMode(!xrayMode));
 el.compareBtn.addEventListener("click", async () => {
   if (!optimizedUrl) {
     toast("当前结果没有 2.5D 优化面板，生成时勾选「拓扑优化」");
