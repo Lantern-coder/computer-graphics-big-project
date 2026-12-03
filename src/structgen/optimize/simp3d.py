@@ -147,7 +147,7 @@ def _original_lower_volume(spec: SpecModel, lower_bbox: float) -> float:
 
 
 def _panel_meshes(spec: SpecModel) -> list[Any]:
-    """保留的原始面板网格：桌面、座面+靠背、桥面；置物架不保留。"""
+    """保留的原始面板网格：桌面、座面+靠背、桥面、置物架各层层板。"""
     import trimesh
 
     panels: list[Any] = []
@@ -168,6 +168,14 @@ def _panel_meshes(spec: SpecModel) -> list[Any]:
         deck = trimesh.creation.box(extents=(spec.span_mm, spec.width_mm, spec.deck_thickness_mm))
         deck.apply_translation((0.0, 0.0, spec.height_mm - spec.deck_thickness_mm / 2.0))
         panels.append(deck)
+    elif isinstance(spec, ShelfSpec):
+        levels = max(spec.levels, 1)
+        spacing = (spec.height_mm - spec.board_thickness_mm) / max(levels - 1, 1) if levels > 1 else 0.0
+        for i in range(levels):
+            z = spec.board_thickness_mm / 2.0 + i * spacing
+            board = trimesh.creation.box(extents=(spec.width_mm, spec.depth_mm, spec.board_thickness_mm))
+            board.apply_translation((0.0, 0.0, z))
+            panels.append(board)
     return panels
 
 
@@ -182,6 +190,55 @@ def _chair_leg_columns(spec: ChairSpec, a: float, b: float, nx: int, ny: int, dx
             j = min(max(int(round((cy + b / 2) / dy - 0.5)), 0), ny - 1)
             out.add((i, j))
     return sorted(out)
+
+
+def _dominant_columns(
+    density: np.ndarray, threshold: float, *, count: int = 4, min_ratio: float = 0.4
+) -> list[tuple[int, int]]:
+    """取沿高度持续出现的主传力列；用于把断续的 3D 支撑规则化为连续柱。"""
+    active = density > threshold
+    nz = active.shape[2]
+    per_column = active.sum(axis=2)
+    min_count = max(2, int(math.ceil(nz * min_ratio)))
+    candidates = [(int(i), int(j)) for i, j in np.argwhere(per_column >= min_count)]
+    if len(candidates) < count:
+        return []
+    candidates.sort(key=lambda ij: int(per_column[ij[0], ij[1]]), reverse=True)
+    return sorted(candidates[:count])
+
+
+def _shelf_corner_columns(
+    spec: ShelfSpec, a: float, b: float, nx: int, ny: int, dx: float, dy: float
+) -> list[tuple[int, int]]:
+    """置物架四角支撑列的兜底位置。"""
+    inset = min(max(spec.board_thickness_mm / 2 + 25.0, 30.0), min(a, b) / 4)
+    out: set[tuple[int, int]] = set()
+    for cx in (-(spec.width_mm / 2 - inset), spec.width_mm / 2 - inset):
+        for cy in (-(spec.depth_mm / 2 - inset), spec.depth_mm / 2 - inset):
+            i = min(max(int(round((cx + a / 2) / dx - 0.5)), 0), nx - 1)
+            j = min(max(int(round((cy + b / 2) / dy - 0.5)), 0), ny - 1)
+            out.add((i, j))
+    return sorted(out)
+
+
+def _shelf_display_density(
+    spec: ShelfSpec,
+    columns: list[tuple[int, int]],
+    shape: tuple[int, int, int],
+    dz: float,
+) -> np.ndarray:
+    """体渲染用的规则化密度：四角连续支撑 + 各层层板，而不是断续的原始 SIMP 柱。"""
+    density = np.zeros(shape, dtype=np.float32)
+    for i, j in columns:
+        density[i, j, :] = 0.80
+    levels = max(spec.levels, 1)
+    spacing = (spec.height_mm - spec.board_thickness_mm) / max(levels - 1, 1) if levels > 1 else 0.0
+    nz = shape[2]
+    for i in range(levels):
+        z = spec.board_thickness_mm / 2.0 + i * spacing
+        k = min(max(int(round(z / dz - 0.5)), 0), nz - 1)
+        density[:, :, k] = np.maximum(density[:, :, k], 0.55)
+    return density
 
 
 def _coords(a: float, b: float, c: float, nx: int, ny: int, nz: int, dx: float, dy: float, dz: float) -> np.ndarray:
@@ -577,10 +634,20 @@ def _voxel_surface_mesh(
     lower = trimesh.Trimesh(vertices=np.asarray(verts, dtype=float), faces=np.asarray(faces, dtype=int), process=True)
     lower.merge_vertices()
     panel_volume = float(sum(float(p.volume) for p in panels)) if panels else 0.0
+    union_volume: float | None = None
     if panels:
         try:
             merged = trimesh.boolean.union([lower, *panels], engine="manifold")
-            mesh = merged if merged is not None and len(merged.faces) > 0 else trimesh.util.concatenate([lower, *panels])
+            if merged is not None and len(merged.faces) > 0:
+                mesh = merged
+                try:
+                    candidate = abs(float(mesh.volume))
+                    if candidate > 0:
+                        union_volume = candidate
+                except Exception:  # noqa: BLE001 - 并集体积失败时回退到分件体积之和
+                    union_volume = None
+            else:
+                mesh = trimesh.util.concatenate([lower, *panels])
         except Exception:  # noqa: BLE001 - 布尔失败就退回拼接
             mesh = trimesh.util.concatenate([lower, *panels])
     else:
@@ -602,14 +669,17 @@ def _voxel_surface_mesh(
         panel_mesh.merge_vertices()
         panel_mesh.export(panel_stl)
     lower_volume = float(active.sum()) * dx * dy * dz
+    total_volume = union_volume if union_volume is not None else lower_volume + panel_volume
     return {
         "optimized_stl": str(stl),
         "optimized_glb": str(glb) if glb else None,
         "support_stl": str(support_stl),
         "panel_stl": str(panel_stl) if panel_stl else None,
-        "mesh_volume_mm3": round(lower_volume + panel_volume, 1),
+        "mesh_volume_mm3": round(total_volume, 1),
         "mesh_lower_volume_mm3": round(lower_volume, 1),
         "mesh_panel_volume_mm3": round(panel_volume, 1),
+        "mesh_union_volume_mm3": round(union_volume, 1) if union_volume is not None else None,
+        "mesh_volume_method": "union" if union_volume is not None else "sum",
         "mesh_triangles": int(len(mesh.faces)),
         "mesh_watertight": bool(mesh.is_watertight),
         "mesh_filled_fraction": round(float(active.mean()), 3),
@@ -648,7 +718,9 @@ def optimize3d(
     a, b, c, label, top_z = _design_domain(spec)
     panels = _panel_meshes(spec)
     nx, ny, nz, dx, dy, dz = _grid(a, b, c, voxel, max_elements, voxel_z)
-    support_columns = _chair_leg_columns(spec, a, b, nx, ny, dx, dy) if isinstance(spec, ChairSpec) else None
+    support_columns: list[tuple[int, int]] | None = None
+    if isinstance(spec, ChairSpec):
+        support_columns = _chair_leg_columns(spec, a, b, nx, ny, dx, dy)
     coords = _coords(a, b, c, nx, ny, nz, dx, dy, dz)
     fixed, F, load_notes = _boundary_conditions(spec, 3 * len(coords), coords, nx, ny, nz, dx, dy, dz, top_z)
 
@@ -678,10 +750,20 @@ def optimize3d(
         move=move,
         progress=progress,
     )
+    if isinstance(spec, ShelfSpec):
+        # 置物架保留层板，只把 SIMP 选出的主传力列沿高度补齐为四角连续支撑。
+        support_columns = _dominant_columns(res["density"], threshold)
+        if not support_columns:
+            support_columns = _shelf_corner_columns(spec, a, b, nx, ny, dx, dy)
 
     out = Path(out_dir) / "optimize3d"
     out.mkdir(parents=True, exist_ok=True)
-    png = _save_density_png(res["density"], out / "density_3d.png", f"{label} 3D SIMP 密度投影（体积分数 {volfrac:.2f}）")
+    display_density = res["density"]
+    density_title = f"{label} 3D SIMP 密度投影（体积分数 {volfrac:.2f}）"
+    if isinstance(spec, ShelfSpec) and support_columns:
+        display_density = _shelf_display_density(spec, support_columns, res["density"].shape, dz)
+        density_title = f"{label} 3D 概念展示密度（层板 + 四角支撑）"
+    png = _save_density_png(display_density, out / "density_3d.png", density_title)
     mesh_info = _voxel_surface_mesh(
         res["density"],
         a,
@@ -693,7 +775,7 @@ def optimize3d(
         support_columns=support_columns,
     )
     volume_info = _save_density_volume(
-        res["density"],
+        display_density,
         (a, b, c),
         float(mesh_info["mesh_threshold_used"]),
         out,
@@ -721,7 +803,8 @@ def optimize3d(
         )
     elif isinstance(spec, ShelfSpec):
         note = (
-            "整架粗网格 3D SIMP：置物架不保留层板，直接对整架做体素优化；"
+            f"整架粗网格 3D SIMP：保留 {len(panels)} 层板，只优化四角连续支撑；"
+            "支撑柱由 SIMP 主传力列沿高度补齐，层板保留原始板件；"
             "体素表面未做平滑，质量按体素体积估算，不能当可制造层架或减重结论。"
         )
     else:
@@ -730,7 +813,10 @@ def optimize3d(
             "体素表面未做平滑，质量按体素体积估算，不能当可制造最终家具或减重结论。"
         )
     if mesh_info["mesh_column_fill"]:
-        note += "椅腿按四条腿位各取一列并竖向补齐，以保证座面到地面的连续支撑。"
+        if isinstance(spec, ChairSpec):
+            note += "椅腿按四条腿位各取一列并竖向补齐，以保证座面到地面的连续支撑。"
+        elif isinstance(spec, ShelfSpec):
+            note += "置物架支撑柱按 SIMP 主传力列沿高度补齐，层板保留。"
     return {
         "backend": "simp3d",
         "mode": "whole_object",
@@ -752,6 +838,7 @@ def optimize3d(
         "mass_change_pct": round(delta_pct, 2),
         "mass_reduction_pct": round(max(0.0, -delta_pct), 2),
         "density_png": png,
+        "density_display": "shelf_regularized" if isinstance(spec, ShelfSpec) and support_columns else "simp_raw",
         "density_volume": volume_info,
         "load_notes": load_notes,
         "preserved_panels": len(panels),

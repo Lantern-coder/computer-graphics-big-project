@@ -2454,6 +2454,11 @@ function loadGhostStl(url) {
 
 async function load3dComposite() {
   if (!optimized3dUrl) return;
+  // 置物架保留整层板，直接展示完整层架；其他类型仍用支撑实体 + 面板半透明。
+  if (boundaryType() === "shelf") {
+    await loadStl(cacheBust(optimized3dUrl), 0xc8a97e);
+    return;
+  }
   if (optimized3dSupportUrl) {
     try {
       await loadStl(cacheBust(optimized3dSupportUrl), 0x5eead4);
@@ -2661,7 +2666,8 @@ function volumeMetaText(meta) {
   const shape = (meta.shape || []).join("×");
   const voxel = (meta.voxel_mm || []).map((v) => fmt(Number(v), 0)).join("×");
   const threshold = fmt(Number(meta.threshold ?? 0), 2);
-  return `网格 ${shape} · 体素 ${voxel} mm · 阈值 ${threshold}`;
+  const regularized = lastReport?.optimize3d?.density_display === "shelf_regularized" ? " · 规则化展示" : "";
+  return `网格 ${shape} · 体素 ${voxel} mm · 阈值 ${threshold}${regularized}`;
 }
 
 async function loadVolumeData(runId) {
@@ -2731,8 +2737,15 @@ function updateVolumeLegend() {
 function updateOptimizedLegend() {
   el.legend.classList.remove("volume-mode", "no-field");
   el.legend.classList.add("optimized-mode");
-  if (el.legendTitle) el.legendTitle.textContent = showing3d ? "3D 支撑件" : "2.5D 优化件";
-  if (el.legendNote) el.legendNote.textContent = showing3d ? "支撑实体 · 面板半透明 · 非受力云图" : "面板拓扑 · 非受力云图";
+  const isShelf = String(lastParams?.type || lastReport?.params?.type || "").toLowerCase() === "shelf";
+  if (el.legendTitle) el.legendTitle.textContent = showing3d ? (isShelf ? "3D 概念件" : "3D 支撑件") : "2.5D 优化件";
+  if (el.legendNote) {
+    el.legendNote.textContent = showing3d
+      ? isShelf
+        ? "完整层架 · 层板保留 · 非受力云图"
+        : "支撑实体 · 面板半透明 · 非受力云图"
+      : "面板拓扑 · 非受力云图";
+  }
   if (el.legendMax) el.legendMax.textContent = "—";
   const first = el.legend.querySelector(".legend-scale span");
   if (first) first.textContent = "0";
@@ -2938,8 +2951,9 @@ function updateSubtitle() {
     ? tags.join(" · ")
     : `${p.load_kg ? `设计载荷 ${p.load_kg} kg · ` : ""}可校验 · 可优化`;
   if (showing3d) {
-    text += " · 3D 概念优化（粗体素 · 不可制造 · 非减重结论）· 支撑高亮";
-    if (String(p.type || p.kind || "").toLowerCase() === "shelf") text += " · 不含层板";
+    text += " · 3D 概念优化（粗体素 · 不可制造 · 非减重结论）";
+    if (String(p.type || p.kind || "").toLowerCase() === "shelf") text += " · 层板保留 · 四角支撑";
+    else text += " · 支撑高亮";
   } else if (showingOptimized) text += " · 2.5D 优化面板";
   el.modelSubtitle.textContent = text;
 }
@@ -3257,6 +3271,7 @@ function renderPanel(data) {
   const canRun3d = Boolean(currentRunId) && (rep.status === "ok" || !rep.status);
   const kind = String(params.type || params.kind || "").toLowerCase();
   const isShelf = kind === "shelf";
+  const shelfBoards = Number(o3.preserved_panels) || 4;
   const o3change = Number(o3.mass_change_pct);
   const o3hasChange = Number.isFinite(o3change);
   const o3massBefore = Number(o3.mass_before_g);
@@ -3264,7 +3279,7 @@ function renderPanel(data) {
   const o3elapsed = Number(o3.solve_elapsed_s);
   const o3button = o3running ? "3D 计算中…" : o3done ? "重新计算 3D 概念" : "运行 3D 概念优化";
   const o3copy = isShelf
-    ? "置物架不保留层板，直接对整架做粗体素 3D SIMP；体素表面未平滑，质量按体素体积估算，不是可制造层架，也不能当作减重结论。"
+    ? `置物架保留 ${shelfBoards} 层板，只对四角连续支撑做粗体素 3D SIMP；层板为原始板件，支撑柱由主传力列沿高度补齐。体素表面未平滑，不是可制造层架，也不能当作减重结论。`
     : kind === "chair"
       ? "保留座面/靠背，只对座面以下的支撑结构做粗体素 3D SIMP；体素表面未平滑，质量按体素体积估算，不能当作最终家具或减重结论。"
       : kind === "bridge"
@@ -3273,14 +3288,16 @@ function renderPanel(data) {
   const o3warning = o3done
     ? `<div class="opt3d-warning">${
         isShelf
-          ? "置物架不保留层板：这是空间支撑概念，质量变化不代表层架减重。"
+          ? o3hasChange && o3change > 0
+            ? "质量增加：层板保留，四角支撑为粗体素，不能当作减重结论。"
+            : "质量减少也不等于可制造减重：层板保留，四角支撑未平滑。"
           : o3hasChange && o3change > 0
             ? "质量增加：粗体素结果不能当作减重结论。"
             : "质量减少也不等于可制造减重：粗体素未平滑。"
       }</div>`
     : "";
   const o3hint = isShelf
-    ? "置物架 3D 概念件不保留层板，只是空间支撑分布，不能当层架。"
+    ? `置物架保留 ${shelfBoards} 层板，四角支撑为连续粗体素；不可制造，也不代表整架减重。`
     : kind === "chair"
       ? "椅腿按四条腿位取列并补齐；体素未平滑，不可制造，也不代表减重。"
       : kind === "bridge"
@@ -3304,7 +3321,7 @@ function renderPanel(data) {
     ? "3D 后台计算中，完成后会显示真实质量变化。"
     : o3done
       ? isShelf
-        ? "已生成；置物架未保留层板，不可直接制造。"
+        ? "已生成；层板保留，四角支撑为粗体素，不可直接制造。"
         : "已生成；粗体素概念件，不可直接制造。"
       : "默认不跑 3D；只有点这个按钮才开始计算，粗网格约 1–2 分钟。";
   const checks = (check.checks || [])
@@ -3366,13 +3383,13 @@ function renderPanel(data) {
     ${
       currentRunId && rep.status !== "clarify" && rep.status !== "reject"
         ? `<div class="panel-section opt3d-section">
-             <div class="section-title"><span>${isShelf ? "3D 概念优化（整架）" : "3D 概念优化"}</span><small>粗体素 · 不可制造</small></div>
+             <div class="section-title"><span>${isShelf ? "3D 概念优化（保留层板）" : "3D 概念优化"}</span><small>粗体素 · 不可制造</small></div>
              <p class="opt3d-copy">${o3copy}</p>
              <button class="opt3d-btn" data-opt3d ${!canRun3d || o3running ? "disabled" : ""}>${o3button}<small>粗网格 · 约 1–2 分钟</small></button>
              ${
                o3done
                  ? `<button class="opt3d-btn volume-open-btn" data-opt3d-view>查看 3D 概念<small>${
-                     isShelf ? "支撑件高亮 · 不含层板" : "支撑件高亮 · 面板半透明"
+                     isShelf ? "完整层架 · 层板保留" : "支撑件高亮 · 面板半透明"
                    }</small></button>`
                  : ""
              }

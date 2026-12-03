@@ -100,7 +100,7 @@ def test_optimize3d_chair_fills_leg_columns(tmp_path: Path) -> None:
     assert "椅腿按四条腿位各取一列" in result["note"]
 
 
-def test_optimize3d_shelf_note_does_not_claim_preserved_panels(tmp_path: Path) -> None:
+def test_optimize3d_shelf_preserves_boards_and_continuous_posts(tmp_path: Path) -> None:
     spec = ShelfSpec(
         width_mm=300,
         depth_mm=200,
@@ -117,9 +117,17 @@ def test_optimize3d_shelf_note_does_not_claim_preserved_panels(tmp_path: Path) -
         voxel_mm=60,
         iterations=5,
     )
-    assert result["preserved_panels"] == 0
-    assert "不保留层板" in result["note"]
-    assert "保留桌面" not in result["note"]
+    assert result["preserved_panels"] == 2
+    assert "保留 2 层板" in result["note"]
+    assert "四角连续支撑" in result["note"]
+    assert "不保留层板" not in result["note"]
+    assert result["mesh_column_fill"] is True
+    assert result["mesh_active_voxels"] == 4 * result["grid"][2]
+    assert result["mesh_union_volume_mm3"] is not None
+    assert result["mesh_union_volume_mm3"] < result["mesh_lower_volume_mm3"] + result["mesh_panel_volume_mm3"]
+    panel_stl = Path(result["panel_stl"])
+    assert panel_stl.exists()
+    assert trimesh.load(panel_stl).volume > 0
 
 
 def test_start_reuses_existing_done_result(tmp_path: Path) -> None:
