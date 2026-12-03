@@ -391,6 +391,14 @@ const LIGHT_PRESETS = {
 };
 let currentLightPreset = "studio";
 
+const SCENE_PRESETS = {
+  none: { label: "无", className: "" },
+  room: { label: "室内", className: "scene-room" },
+  outdoor: { label: "户外", className: "scene-outdoor" },
+  gallery: { label: "展厅", className: "scene-gallery" },
+};
+let currentScenePreset = "none";
+
 const grid = new THREE.GridHelper(4000, 24, 0x2a3d5c, 0x17263c);
 grid.material.opacity = 0.55;
 grid.material.transparent = true;
@@ -439,6 +447,7 @@ contactShadow.visible = false;
 scene.add(contactShadow);
 
 let currentMesh = null;
+let stageEnvironment = null;
 let ghostMesh = null;
 let currentRunId = null;
 let optimizedUrl = null;
@@ -516,6 +525,413 @@ function applyClipping(mat) {
   mat.clippingPlanes = sectionEnabled ? [sectionPlane] : [];
   mat.clipShadows = true;
   return mat;
+}
+
+/* ---------------- 预览背景环境 ----------------
+   这些几何体只属于演示舞台：跟着模型包围盒生成，不参与 STL 导出、
+   剖切和泛光；切到工程图模式时整体隐藏。 */
+function stageMaterial(color, options = {}) {
+  return new THREE.MeshStandardMaterial({
+    color,
+    roughness: 0.88,
+    metalness: 0.02,
+    ...options,
+  });
+}
+
+function addStageMesh(group, geometry, material, position, rotation = null) {
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.position.set(position[0], position[1], position[2]);
+  if (rotation) mesh.rotation.set(rotation[0], rotation[1], rotation[2]);
+  mesh.receiveShadow = true;
+  mesh.castShadow = false;
+  group.add(mesh);
+  return mesh;
+}
+
+function makePlankTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#3a2b22";
+  ctx.fillRect(0, 0, 512, 512);
+  const row = 64;
+  for (let i = 0; i < 8; i += 1) {
+    ctx.fillStyle = i % 2 ? "#3c2c23" : "#473426";
+    ctx.fillRect(0, i * row, 512, row);
+    ctx.fillStyle = "rgba(18, 12, 9, 0.62)";
+    ctx.fillRect(0, i * row, 512, 3);
+    const joint = i % 2 ? 150 : 330;
+    ctx.fillRect(joint, i * row, 3, row);
+    for (let k = 0; k < 12; k += 1) {
+      ctx.strokeStyle = `rgba(20, 13, 9, ${0.08 + (k % 3) * 0.03})`;
+      ctx.beginPath();
+      const y = i * row + 8 + k * 4.4;
+      ctx.moveTo(0, y);
+      ctx.bezierCurveTo(150, y + 3, 330, y - 3, 512, y + 1);
+      ctx.stroke();
+    }
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(7, 7);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+  return texture;
+}
+
+function buildRoomStage(group, center, size) {
+  const spanX = Math.max(size.x, 500);
+  const spanZ = Math.max(size.z, 500);
+  const spanY = Math.max(size.y, 320);
+  const roomW = Math.max(spanX * 3.2, 2200);
+  const roomD = Math.max(spanZ * 3.2, 2200);
+  const roomH = Math.max(spanY * 2.2, 1400);
+  const floorY = 0;
+  const backZ = center.z - roomD * 0.55;
+  const sideX = center.x - roomW * 0.55;
+
+  const plank = makePlankTexture();
+  const floorMat = stageMaterial(0xffffff, { map: plank, roughness: 0.94 });
+  const wallMat = stageMaterial(0x323b47, { roughness: 0.92 });
+  const wallMat2 = stageMaterial(0x29323d, { roughness: 0.95 });
+  const rugMat = stageMaterial(0x513d30, { roughness: 1 });
+  const woodMat = stageMaterial(0x60452c, { roughness: 0.7 });
+  const frameMat = stageMaterial(0x111820, { roughness: 0.65, metalness: 0.25 });
+  const glassMat = stageMaterial(0x58798d, {
+    roughness: 0.35, metalness: 0, emissive: 0x29485c, emissiveIntensity: 0.55,
+  });
+
+  addStageMesh(
+    group,
+    new THREE.PlaneGeometry(roomW * 1.8, roomD * 2.2),
+    floorMat,
+    [center.x, floorY, center.z + roomD * 0.15],
+    [-Math.PI / 2, 0, 0],
+  );
+  addStageMesh(
+    group,
+    new THREE.PlaneGeometry(Math.max(spanX * 1.95, 720), Math.max(spanZ * 1.95, 720)),
+    rugMat,
+    [center.x, 0.025, center.z],
+    [-Math.PI / 2, 0, 0],
+  );
+  addStageMesh(
+    group,
+    new THREE.PlaneGeometry(roomW, roomH),
+    wallMat,
+    [center.x, roomH / 2, backZ],
+    null,
+  );
+  addStageMesh(
+    group,
+    new THREE.PlaneGeometry(roomD * 1.25, roomH),
+    wallMat2,
+    [sideX, roomH / 2, center.z],
+    [0, Math.PI / 2, 0],
+  );
+  addStageMesh(
+    group,
+    new THREE.BoxGeometry(roomW, 30, 18),
+    woodMat,
+    [center.x, 15, backZ + 12],
+  );
+
+  // 后墙上的窗，给室内一个自然的光源方向。
+  const winW = roomW * 0.26;
+  const winH = roomH * 0.4;
+  const winX = center.x + roomW * 0.08;
+  const winY = roomH * 0.6;
+  const winZ = backZ + 2;
+  addStageMesh(group, new THREE.PlaneGeometry(winW, winH), glassMat, [winX, winY, winZ]);
+  const bar = 20;
+  addStageMesh(group, new THREE.BoxGeometry(winW + bar * 2, bar, 16), frameMat, [winX, winY + winH / 2, winZ + 7]);
+  addStageMesh(group, new THREE.BoxGeometry(winW + bar * 2, bar, 16), frameMat, [winX, winY - winH / 2, winZ + 7]);
+  addStageMesh(group, new THREE.BoxGeometry(bar, winH + bar * 2, 16), frameMat, [winX - winW / 2, winY, winZ + 7]);
+  addStageMesh(group, new THREE.BoxGeometry(bar, winH + bar * 2, 16), frameMat, [winX + winW / 2, winY, winZ + 7]);
+  addStageMesh(group, new THREE.BoxGeometry(bar, winH, 12), frameMat, [winX, winY, winZ + 10]);
+  addStageMesh(group, new THREE.BoxGeometry(winW, bar, 12), frameMat, [winX, winY, winZ + 10]);
+  addStageMesh(
+    group,
+    new THREE.BoxGeometry(winW + bar * 3, 26, 70),
+    woodMat,
+    [winX, winY - winH / 2 - bar, winZ + 32],
+  );
+  const windowLight = new THREE.PointLight(0xbfd8e6, 0.75, roomW * 0.7, 0);
+  windowLight.position.set(winX, winY, winZ + 160);
+  group.add(windowLight);
+
+  // 后墙边的矮柜和挂画，补一点“房子里”的尺度感。
+  addStageMesh(
+    group,
+    new THREE.BoxGeometry(roomW * 0.22, 250, 220),
+    woodMat,
+    [center.x - roomW * 0.27, 125, backZ + 120],
+  );
+  const artW = roomW * 0.14;
+  const artH = roomH * 0.18;
+  addStageMesh(
+    group,
+    new THREE.BoxGeometry(artW + 22, artH + 22, 12),
+    frameMat,
+    [center.x + roomW * 0.31, roomH * 0.5, backZ + 9],
+  );
+  addStageMesh(
+    group,
+    new THREE.PlaneGeometry(artW, artH),
+    stageMaterial(0x416775, { roughness: 0.8 }),
+    [center.x + roomW * 0.31, roomH * 0.5, backZ + 16],
+  );
+}
+
+function buildOutdoorStage(group, center, size) {
+  const spanX = Math.max(size.x, 500);
+  const spanZ = Math.max(size.z, 500);
+  const span = Math.max(spanX, spanZ, size.y, 500);
+  const groundMat = stageMaterial(0x263528, { roughness: 1 });
+  const stoneMat = stageMaterial(0x474a42, { roughness: 0.96 });
+  const trunkMat = stageMaterial(0x3b2c22, { roughness: 1 });
+  const leafMat = stageMaterial(0x2d5038, { roughness: 1 });
+  const hedgeMat = stageMaterial(0x203b2b, { roughness: 1 });
+  const rockMat = stageMaterial(0x3f4541, { roughness: 1 });
+
+  const skyMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    toneMapped: false,
+    uniforms: {
+      topColor: { value: new THREE.Color(0x0a1624) },
+      bottomColor: { value: new THREE.Color(0x536d7d) },
+      offset: { value: 1200 },
+      exponent: { value: 0.72 },
+    },
+    vertexShader: `
+      varying vec3 vWorld;
+      void main() {
+        vec4 world = modelMatrix * vec4(position, 1.0);
+        vWorld = world.xyz;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 topColor;
+      uniform vec3 bottomColor;
+      uniform float offset;
+      uniform float exponent;
+      varying vec3 vWorld;
+      void main() {
+        float h = normalize(vWorld + vec3(0.0, offset, 0.0)).y;
+        gl_FragColor = vec4(mix(bottomColor, topColor, pow(max(h, 0.0), exponent)), 1.0);
+      }
+    `,
+  });
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(span * 8, 24, 12), skyMat);
+  sky.position.set(center.x, 0, center.z);
+  sky.renderOrder = -1;
+  group.add(sky);
+
+  addStageMesh(
+    group,
+    new THREE.PlaneGeometry(span * 3, span * 3),
+    groundMat,
+    [center.x, -0.5, center.z],
+    [-Math.PI / 2, 0, 0],
+  );
+  addStageMesh(
+    group,
+    new THREE.BoxGeometry(spanX * 1.7, 10, spanZ * 1.7),
+    stoneMat,
+    [center.x, -5, center.z],
+  );
+
+  // 后方的绿篱给户外一个明确的背景层次，树冠从绿篱上方露出来。
+  const hedgeH = span * 0.28;
+  const hedgeW = span * 3.1;
+  const hedgeZ = center.z - span * 1.05;
+  addStageMesh(
+    group,
+    new THREE.BoxGeometry(hedgeW, hedgeH, span * 0.22),
+    hedgeMat,
+    [center.x, hedgeH / 2 - 0.5, hedgeZ],
+  );
+  for (let i = 0; i < 8; i += 1) {
+    const x = center.x - hedgeW * 0.5 + (i + 0.5) * (hedgeW / 8);
+    const y = hedgeH * (0.86 + (i % 3) * 0.08) - 0.5;
+    addStageMesh(
+      group,
+      new THREE.SphereGeometry(span * (0.1 + (i % 2) * 0.025), 8, 6),
+      leafMat,
+      [x, y, hedgeZ + (i % 2 ? 18 : -10)],
+    );
+  }
+
+  // 树都放在模型后方，避免从默认视角挡住家具。
+  for (let i = 0; i < 8; i += 1) {
+    const angle = Math.PI * 1.04 + (i / 8) * Math.PI * 0.9;
+    const radius = span * 1.18 + (i % 3) * span * 0.22;
+    const treeH = span * (0.5 + (i % 4) * 0.1);
+    const x = center.x + Math.cos(angle) * radius;
+    const z = center.z + Math.sin(angle) * radius;
+    const y = -0.5;
+    addStageMesh(
+      group,
+      new THREE.CylinderGeometry(treeH * 0.018, treeH * 0.028, treeH * 0.72, 6),
+      trunkMat,
+      [x, y + treeH * 0.36, z],
+    );
+    addStageMesh(
+      group,
+      new THREE.ConeGeometry(treeH * 0.22, treeH * 0.8, 7),
+      leafMat,
+      [x, y + treeH * 0.68, z],
+    );
+    addStageMesh(
+      group,
+      new THREE.ConeGeometry(treeH * 0.15, treeH * 0.58, 7),
+      leafMat,
+      [x, y + treeH * 0.98, z],
+    );
+  }
+
+  for (let i = 0; i < 4; i += 1) {
+    const angle = Math.PI * 1.5 + i * 0.4;
+    const radius = span * 1.1 + (i % 2) * span * 0.2;
+    addStageMesh(
+      group,
+      new THREE.DodecahedronGeometry(span * 0.035, 0),
+      rockMat,
+      [center.x + Math.cos(angle) * radius, span * 0.018, center.z + Math.sin(angle) * radius],
+      [0, i * 0.7, 0],
+    );
+  }
+}
+
+function buildGalleryStage(group, center, size) {
+  const spanX = Math.max(size.x, 500);
+  const spanZ = Math.max(size.z, 500);
+  const spanY = Math.max(size.y, 320);
+  const roomW = Math.max(spanX * 3, 2000);
+  const roomD = Math.max(spanZ * 3, 2000);
+  const roomH = Math.max(spanY * 2.1, 1200);
+  const backZ = center.z - roomD * 0.5;
+  const sideX = center.x - roomW * 0.5;
+  const floorY = -26;
+
+  const floorMat = stageMaterial(0x30343a, { roughness: 0.82 });
+  const wallMat = stageMaterial(0x3c424b, { roughness: 0.9 });
+  const wallMat2 = stageMaterial(0x30363e, { roughness: 0.92 });
+  const platformMat = stageMaterial(0x4a5059, { roughness: 0.78 });
+  const panelMat = stageMaterial(0x27323c, { roughness: 0.9 });
+  const frameMat = stageMaterial(0x141b22, { roughness: 0.7, metalness: 0.2 });
+
+  addStageMesh(
+    group,
+    new THREE.PlaneGeometry(roomW * 1.7, roomD * 1.8),
+    floorMat,
+    [center.x, floorY, center.z + roomD * 0.1],
+    [-Math.PI / 2, 0, 0],
+  );
+  addStageMesh(
+    group,
+    new THREE.BoxGeometry(spanX * 1.55, 52, spanZ * 1.55),
+    platformMat,
+    [center.x, floorY + 26, center.z],
+  );
+  addStageMesh(
+    group,
+    new THREE.PlaneGeometry(roomW, roomH),
+    wallMat,
+    [center.x, roomH / 2 + floorY, backZ],
+  );
+  addStageMesh(
+    group,
+    new THREE.PlaneGeometry(roomD * 1.2, roomH),
+    wallMat2,
+    [sideX, roomH / 2 + floorY, center.z],
+    [0, Math.PI / 2, 0],
+  );
+
+  const panelW = roomW * 0.56;
+  const panelH = roomH * 0.48;
+  addStageMesh(
+    group,
+    new THREE.BoxGeometry(panelW + 30, panelH + 30, 14),
+    frameMat,
+    [center.x, roomH * 0.5 + floorY, backZ + 9],
+  );
+  addStageMesh(
+    group,
+    new THREE.PlaneGeometry(panelW, panelH),
+    panelMat,
+    [center.x, roomH * 0.5 + floorY, backZ + 17],
+  );
+  addStageMesh(
+    group,
+    new THREE.BoxGeometry(panelW * 0.96, 8, 10),
+    stageMaterial(0x3f6170, { roughness: 0.6 }),
+    [center.x, roomH * 0.5 + floorY - panelH * 0.28, backZ + 24],
+  );
+}
+
+function disposeStageEnvironment() {
+  if (!stageEnvironment) return;
+  scene.remove(stageEnvironment);
+  const materials = new Set();
+  const textures = new Set();
+  stageEnvironment.traverse((node) => {
+    if (node.geometry) node.geometry.dispose();
+    if (node.material) {
+      const list = Array.isArray(node.material) ? node.material : [node.material];
+      list.forEach((material) => {
+        materials.add(material);
+        if (material.map) textures.add(material.map);
+        if (material.emissiveMap) textures.add(material.emissiveMap);
+      });
+    }
+  });
+  materials.forEach((material) => material.dispose());
+  textures.forEach((texture) => texture.dispose());
+  stageEnvironment = null;
+}
+
+function rebuildStageEnvironment() {
+  disposeStageEnvironment();
+  if (currentScenePreset === "none" || !currentMesh) return;
+  currentMesh.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(currentMesh);
+  if (box.isEmpty()) return;
+  const center = box.getCenter(new THREE.Vector3());
+  const size = box.getSize(new THREE.Vector3());
+  const group = new THREE.Group();
+  group.name = "stage-environment";
+  if (currentScenePreset === "room") buildRoomStage(group, center, size);
+  else if (currentScenePreset === "outdoor") buildOutdoorStage(group, center, size);
+  else if (currentScenePreset === "gallery") buildGalleryStage(group, center, size);
+  if (currentScenePreset === "outdoor") {
+    const span = Math.max(size.x, size.z, size.y, 500);
+    camera.far = Math.max(camera.far, span * 20);
+    camera.updateProjectionMatrix();
+  }
+  scene.add(group);
+  stageEnvironment = group;
+  stageEnvironment.visible = !blueprintMode && currentView !== "volume";
+}
+
+function applyScenePreset(name, notify = false) {
+  const preset = SCENE_PRESETS[name] || SCENE_PRESETS.none;
+  currentScenePreset = SCENE_PRESETS[name] ? name : "none";
+  el.stageInner.classList.remove("scene-room", "scene-outdoor", "scene-gallery");
+  if (preset.className) el.stageInner.classList.add(preset.className);
+  grid.visible = currentScenePreset === "none";
+  ground.visible = currentScenePreset === "none";
+  el.envPanel?.querySelectorAll("[data-scene]").forEach((button) => {
+    button.classList.toggle("active", button.dataset.scene === currentScenePreset);
+  });
+  rebuildStageEnvironment();
+  if (notify) toast(`背景环境：${preset.label}`);
+  renderFrame();
 }
 
 const WOOD_FUNCTIONS = `
@@ -1331,6 +1747,7 @@ function updateContactShadow() {
 function renderFrame() {
   const cameraForFrame = activeCamera();
   if (blueprintMode) syncOrthoCamera();
+  if (stageEnvironment) stageEnvironment.visible = !blueprintMode && currentView !== "volume";
   renderer.render(scene, cameraForFrame);
   updateContactShadow();
   renderBloomOverlay(cameraForFrame);
@@ -1395,6 +1812,7 @@ function frameObject(object) {
   camera.updateProjectionMatrix();
   controls.update();
   setPresetActive("iso");
+  rebuildStageEnvironment();
 }
 
 function setPreset(name) {
@@ -3979,6 +4397,9 @@ el.envClose?.addEventListener("click", () => {
 el.envPanel?.querySelectorAll("[data-env]").forEach((button) => {
   button.addEventListener("click", () => applyLightPreset(button.dataset.env, true));
 });
+el.envPanel?.querySelectorAll("[data-scene]").forEach((button) => {
+  button.addEventListener("click", () => applyScenePreset(button.dataset.scene, true));
+});
 el.ssaoToggle?.addEventListener("change", (event) => setSSAOEnabled(event.target.checked));
 document.addEventListener("pointerdown", (event) => {
   if (!el.envPanel || el.envPanel.classList.contains("hidden")) return;
@@ -4084,6 +4505,7 @@ el.downloadCode.addEventListener("click", () => {
 
 /* ---------------- 启动 ---------------- */
 applyLightPreset("studio");
+applyScenePreset("none");
 if (el.ssaoToggle) el.ssaoToggle.checked = ssaoEnabled;
 syncBloomUi();
 resize();
