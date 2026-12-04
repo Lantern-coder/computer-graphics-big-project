@@ -65,6 +65,8 @@ python -m structgen serve          # 单进程：API + 已构建的前端，都�
 
 Windows 也可以用 `.\scripts\dev.ps1 -BuildFront`，它会构建前端并启动单进程后端。改前端才需要热更新：`cd web && npm run dev`（5173 代理到 8000）。
 
+组员/助教从零运行、常见问题与验收清单：见 `docs/run-guide.md`。
+
 ![WoodFlow 三栏工作台：左对话、中 3D 视口、右参数与代码、底部指标](docs/assets/ui-woodflow.jpg)
 
 **第一次生成会慢（20–50 秒）**，那是 cadquery/OCCT 首次加载；之后每次 10–18 秒。演示前先随便生成一条预热。
