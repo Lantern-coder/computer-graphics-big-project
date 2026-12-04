@@ -51,12 +51,19 @@ python -m structgen run "做一张 1.2 米长、0.6 米深、承重 30 公斤、
 
 ### 开界面
 
+`web/dist` 不入库，新克隆必须先构建一次前端；需要 Node.js 18+ / npm。
+
 ```bash
+cd web
+npm install
+npm run build
+cd ..
+
 python -m structgen serve          # 单进程：API + 已构建的前端，都在 8000
 # 浏览器打开 http://127.0.0.1:8000
 ```
 
-改前端才需要热更新：`cd web && npm install && npm run dev`（5173 代理到 8000）。
+Windows 也可以用 `.\scripts\dev.ps1 -BuildFront`，它会构建前端并启动单进程后端。改前端才需要热更新：`cd web && npm run dev`（5173 代理到 8000）。
 
 ![WoodFlow 三栏工作台：左对话、中 3D 视口、右参数与代码、底部指标](docs/assets/ui-woodflow.jpg)
 

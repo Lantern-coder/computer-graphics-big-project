@@ -19,6 +19,7 @@
 
 ### 修复
 
+- **新克隆无法直接开界面**：`web/dist` 被 `.gitignore` 忽略，README 原先只写 `python -m structgen serve`；补充 `cd web && npm install && npm run build` 前置步骤，并让 `make serve` 在缺少 `dist/index.html` 时自动构建
 - **体渲染面板被 `hidden` 挡住**：`switchView()` 原先只切 `volumePanel` 的 CSS class，HTML 上的 `hidden` 属性未移除；现在同时设置 `hidden` 和 class，面板可见。重新构建后实测 `#volumePanel` 无 `hidden`，密度体正常显示
 
 ### 验证

@@ -128,7 +128,7 @@ Text-to-CAD 的现状是"生成一个看起来像家具的东西"：几何可能
 | 平均面板减重（15 条正常提示，面板口径） | **37.0%**（最低 37.0%） |
 | 完整装配减重（导出件，代表算例） | **31.9%**（13.01 → 8.86 kg） |
 | 时延 p50 / p95（含优化） | **13.9 s / 17.1 s** |
-| 单测 | **89 条全绿**（含等值线带孔网格、边界/载荷、二次校核、最小特征、密度历史导出、4 条参数卡编辑、3 条置物架框架微调） |
+| 单测 | **94 条全绿**（含等值线带孔网格、边界/载荷、二次校核、最小特征、密度历史导出、4 条参数卡编辑、3 条置物架框架微调、3D 概念件规则化/连通性） |
 
 逐条结果见 `eval/report/rows.csv`，摘要见 `eval/report/summary.md`。
 
@@ -220,6 +220,8 @@ zoo.dev 的 Text-to-CAD、CAD-Coder 这类工作，核心指标是"生成形状�
 git clone git@github.com:Lantern-coder/computer-graphics-big-project.git
 conda env create -f environment.yml && conda activate computer-graphics-big-project
 python scripts/verify_env.py          # 21/21 PASS
+
+cd web && npm install && npm run build && cd ..   # web/dist 不入库，首次必须构建
 python -m structgen serve             # http://127.0.0.1:8000
 python eval/run_eval.py               # 22 条评测
 ```
