@@ -219,7 +219,7 @@ zoo.dev 的 Text-to-CAD、CAD-Coder 这类工作，核心指标是"生成形状�
 ```bash
 git clone git@github.com:Lantern-coder/computer-graphics-big-project.git
 conda env create -f environment.yml && conda activate computer-graphics-big-project
-python scripts/verify_env.py          # 21/21 PASS
+python scripts/verify_env.py          # 22/22 PASS
 
 cd web && npm install && npm run build && cd ..   # web/dist 不入库，首次必须构建
 python -m structgen serve             # http://127.0.0.1:8000
