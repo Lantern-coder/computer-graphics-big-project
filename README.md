@@ -8,7 +8,7 @@
 
 **别人生成的是模型，我们生成的是结构。**
 
-一句话（中文）→ 结构化参数 → 模板化 CadQuery 代码 → 沙箱执行出 STL → 网格校验（8 项，失败自动回灌重试）→ 梁-板力学近似 + 云图 → SIMP 2.5D 拓扑优化 → 浏览器里看模型、看云图、看参数，切换材质/导出 STL。
+一句话（中文）→ 结构化参数 → 模板化 CadQuery 代码 → 沙箱执行出 STL → 网格校验（8 项，失败自动回灌重试）→ 梁-板力学近似 + 2D 面板相对 Mises 应力场（P99 截断）→ SIMP 2.5D 拓扑优化 → marching squares 等值线重建 → 最小特征开运算 + 独立 2D 二次校核 → 浏览器里看模型、看应力场、看参数，切换材质/剖切自动扫描/技术图纸/悬停探针/环境光预设/导出 STL。生成时跑秒级 2.5D；另提供按需的 **3D 概念优化**（粗体素，桌/椅/桥保留面板，桌腿/椅腿/桥墩按真实位置取列并补齐到地面与面板下缘；置物架保留各层层板、四角连续支撑；四类都输出单件连通、落地的概念件，仅用于探索，不可制造，不进入默认生成流程）。边界按结构类型生成：桌/椅/置物架四角固支，桥按桥墩位置布支承线；前端可改边界/载荷并只重跑优化。
 
 ---
 
@@ -47,16 +47,23 @@ copy .env.example .env      # Windows
 python -m structgen run "做一张 1.2 米长、0.6 米深、承重 30 公斤、四条腿、极简风原木餐桌"
 ```
 
-产物在 `runs/<时间>-<提示词>/`：`model.stl` `model.step` `model.glb` `model_code.py` `params.json` `report.json` `trace.jsonl` `stress.png` `views.png` `optimize/density.png` `optimize/optimized_panel.stl`。
+产物在 `runs/<时间>-<提示词>/`：`model.stl` `model.step` `model.glb` `model_code.py` `params.json` `report.json` `trace.jsonl` `stress.png` `views.png` `optimize/density.png` `optimize/density_hist.bin/.json/.npz`（迭代过程帧 + 边界快照）`optimize/stress_field.bin/.json/.png`（2D 面板相对 Mises 场）`optimize/optimized_assembly.stl`（完整装配）`optimize/optimized_panel.stl`（SIMP 面板诊断件）。
 
 ### 开界面
 
+`web/dist` 不入库，新克隆必须先构建一次前端；需要 Node.js 18+ / npm。
+
 ```bash
+cd web
+npm install
+npm run build
+cd ..
+
 python -m structgen serve          # 单进程：API + 已构建的前端，都在 8000
 # 浏览器打开 http://127.0.0.1:8000
 ```
 
-改前端才需要热更新：`cd web && npm install && npm run dev`（5173 代理到 8000）。
+Windows 也可以用 `.\scripts\dev.ps1 -BuildFront`，它会构建前端并启动单进程后端。改前端才需要热更新：`cd web && npm run dev`（5173 代理到 8000）。
 
 ![WoodFlow 三栏工作台：左对话、中 3D 视口、右参数与代码、底部指标](docs/assets/ui-woodflow.jpg)
 
@@ -106,17 +113,41 @@ configs/         默认配置、材料库、提示词版本
 | 报错回灌重试（≤3 轮） | ✅ 真实 LLM 已接，22 条评测一次成功率 100% | `trace.jsonl`、`report.retry` |
 | 力学近似 + 云图 | ✅ | `stress.png`，`docs/method.md` 误差声明 |
 | 手算对照 ≤15% | ✅（实测 0.00%） | `python -m structgen handcalc` |
-| SIMP 2.5D 优化 + 优化件网格 | ✅ 质量 −37.0%、挠度 +6.0%，导出水密 STL/GLB | `optimize/optimized_panel.stl` |
-| 22 条评测（LLM 模式 v4-flash，含优化） | ✅ match 100%、一次/三轮内 100%、平均减重 37.0%、p50 13.9s | `eval/report/summary.md` |
-| 界面同屏 | ✅ WoodFlow 三栏：对话 / 3D 视口 / 参数+代码 / 底部指标；模型库、受力示意、优化面板切换 | `web/` |
+| SIMP 2.5D 优化 + 完整装配 | ✅ 等值线重建（marching squares）；完整装配 13.01→8.86 kg（−31.9%）、面板本身 −37.0%、挠度 +6.0% | `optimize/optimized_assembly.stl`、`optimize/optimized_panel.stl` |
+| 3D 概念优化（按需） | ✅ 粗体素 3D SIMP；桌/椅/桥保留面板，桌腿/椅腿/桥墩按真实位置取列并补齐到地面与面板下缘；置物架保留各层层板、四角连续支撑；四类都输出单件连通、落地的概念件；质量变化可能正或负，**只作概念分布，不作减重结论** | `optimize3d/optimized_3d.stl`、`density_3d.bin/.json`、`density_3d.png` |
+| 结构相关边界 + 可配置载荷 | ✅ 桌/椅/架四角、桥桥墩支承线；中心/均布/偏置载荷；前端「应用并重算」 | `report.optimize.boundary_conditions`、`/api/runs/{id}/reoptimize` |
+| 优化过程回放 + 边界/载荷叠加 | ✅ 7 帧密度快照、滑块/播放、设计域线框 + 支承线/角点 + 载荷箭头 | `optimize/density_hist.bin/.json`、工具条「优化过程」 |
+| 重建二次校核 + 最小特征 | ✅ 等值线二值面板独立 2D 校核（默认 15% 容差）；6 mm 开运算 + 可打印性指标 | `report.optimize.reanalysis_*`、`mesh_min_feature_*` |
+| 22 条评测（LLM 模式 v4-flash，含优化） | ✅ match 100%、一次/三轮内 100%、平均面板减重 37.0%、p50 13.9s | `eval/report/summary.md` |
+| 界面同屏 | ✅ WoodFlow 三栏：对话 / 3D 视口 / 参数+代码 / 底部指标；模型库、原模型无应力场提示、原模型 ↔ 2.5D 面板 ↔ 3D 概念切换 | `web/` |
 | P1 约束式微调（保持载荷） | ✅ 腿 40→30 mm，`report.modify` 可溯源 | `/api/modify`、界面「微调」 |
+| P1 参数卡直接编辑 | ✅ 数值/下拉项直接改，提交后另存新 run；`report.param_edit` 记录逐字段前后值 | `/api/runs/{id}/params`、右栏「编辑参数」 |
 | P1 材质与光照 | ✅ 原木 / 金属 / 树脂 + 阴影 | 工具条「外观」 |
 | P1 一键导出 STL | ✅ 当前视图（原模型或优化件） | 工具条「导出 STL」 |
 | 演示视频（3–5 分钟一镜到底） | ✅ 3:12 字幕版 | `docs/demo.mp4` |
 | 加分：3D 打印样件 | ⬜ 未打印；1:5 打印件已备好 | `docs/print-guide.md` |
-| 单测 | ✅ 43 条全绿（含 4 条 cadquery 几何） | `pytest` |
+| 单测 | ✅ **92 条全绿**（含等值线带孔网格、边界/载荷、应力场、二次校核、最小特征、密度历史导出、4 条 cadquery 几何、2 条完整装配） | `pytest` |
 
 **重要声明**：力学模型是工程近似，用于方案比较，不作为设计定案。详见 `docs/method.md`。
+
+### v0.3.0 图形学增强
+
+- **真实应力场**：`element_stress_field()` 用 Q4 单元中心 B 矩阵从位移场求 `εx/εy/γxy`，按 `D(ρ)=ρ³D0` 算 `σx/σy/τxy` 与 von Mises；后端导出 `stress_field.bin/json/png`，前端用 `DataTexture` 贴到 2.5D 面板，图例显示相对值而非伪 MPa。
+- **显示口径**：2D 单位载荷、单位厚度平面应力模型，P99 截断（`clip_percentile: 99`）避免四角奇异把内部场压黑；`peak_relative` 单独保留，`unit=relative_von_mises`。**不是整椅 3D FEM，也不是 MPa 绝对应力。**
+- **PBR / IBL**：`RoomEnvironment` + `PMREMGenerator` 生成环境贴图，ACES Filmic tone mapping，优化件用低饱和蓝灰 tint，避免 IBL 下过曝。
+- **程序化木纹**：物体坐标上的 fbm 噪声 + 域扭曲年轮，在 `color_fragment` 调 diffuse、`roughnessmap_fragment` 调粗糙度；STL 先 `computeVertexNormals` 再用 `toCreasedNormals(34°)` 平滑折痕。
+- **剖切**：高件沿水平面切（默认在顶面下 5 mm，如桌面），扁平 2.5D 面板沿长度方向竖切；滑杆调位置，只影响显示，不改变导出网格；切口用三角面与剖切面交线实时生成实体封口截面。
+- **剖切自动扫描**：剖切面板新增“自动扫描”，`requestAnimationFrame` 让剖切面在有效区间内往复移动（2.5D 面板收窄到 55%–94%，避免整块消失），手动拖滑杆/关闭剖切/切视图/加载新模型时自动停止。
+- **工程图 / 技术图纸**：工具条“工程图”切换深蓝网格底 + 浅色实体 + `EdgesGeometry` 青色特征边线；新增正交相机切换、`L/D/H` 尺寸线与 CSS2D 标注、比例尺、标题栏（图名/图号/比例/日期）、隐藏虚线层和顶面中心线；剖切裁剪同样作用于实体、边线与标注。
+- **悬停应力探针**：在 2.5D 面板应力视图里用 `Raycaster` 把指针命中点转到局部坐标，按 `domain_mm` 与 `shape=[ny,nx]` 采样 `stress_field.bin` 的 uint8 相对 Mises，指针旁浮层显示百分比；只在真实应力场可用时出现。
+- **SSAO / 接触阴影**：独立白色底 SSAO 画布（深度采样，8 方向 × 3 半径），用 `multiply` 叠回主画布，白底不改变透明背景；另加 `CanvasTexture` 径向渐变接触阴影平面，随模型 bbox 自动定位缩放，工程图模式自动隐藏。
+- **环境光预设**：`LIGHT_PRESETS` 提供“工作室 / 阴天 / 暖光”三套参数（环境强度、三向灯、曝光、雾色、阴影透明度与舞台背景），侧边工具面板一键切换；工程图模式下也可用。
+- **预览背景环境**：环境光面板新增“无 / 室内 / 户外 / 展厅”四套程序化舞台，按模型包围盒生成房间木地板、窗、矮柜与挂画，户外草坪、绿篱、树木与石板，展厅抬升展台与展墙；只影响预览，不参与 STL 导出、剖切和工程图模式。
+
+- **已有模型一键补跑优化**：对没有优化结果的已生成 run，工具条显示“运行拓扑优化”，直接调用 `/api/runs/{id}/reoptimize`，不重新解析提示词或重新生成几何；完成后自动载入新的 2.5D 面板。
+- **3D 概念优化（按需）**：工具条“3D 概念”对当前 run 启动粗体素 3D SIMP；桌/椅/桥保留桌面/座面/桥面，桌腿/椅腿/桥墩按真实位置取列、补齐到地面和面板下缘；置物架保留各层层板，只优化四角连续支撑。四类都输出单件连通、落地的概念件；完成后可切“3D 概念”、看 3D 密度体、导出 `optimized_3d.stl`。体渲染支持密度青蓝/热力橙红/木色琥珀三组传递函数、中心差分梯度光照、提前终止，以及“X-Ray”半透明木壳同屏模式；X-Ray 只改显示，不改 STL、质量口径或水密性。质量变化按真实正负显示，质量下降也标注“非减重结论”；结果不可制造，不参与 2.5D 减重口径。
+- **范围限制**：真实应力场只覆盖 2.5D 优化面板；原模型/旧 run 不显示应力云图，点「应力云图」会提示先补跑优化并切到 2.5D 面板；3D 概念件没有连续应力云图，体素表面未平滑，不能当制造件。未做 3D 整件连续应力云图或几何倒角。
+- **理论总览图**：四类 3D SIMP 的原始构型、密度场、补齐后的概念件与真实质量/网格见 `docs/assets/four_types_3d_theory.png`。
 
 ---
 
@@ -127,7 +158,7 @@ configs/         默认配置、材料库、提示词版本
 | 参数化建模 | cadquery（OCC 并集，水密） | trimesh + manifold3d 拼装 |
 | LLM | 任意 OpenAI 协议服务 | 规则解析（无 key 可完整跑） |
 | 力学 | 板 + 梁 + 屈曲解析 | 体素近似 → 仅云图 |
-| 优化 | SIMP 2D + 2.5D 挤出 | 启发式镂空（减重 ≥15%） |
+| 优化 | SIMP 2D + 2.5D 挤出（生成时） | 启发式镂空（减重 ≥15%） |
 
 ---
 

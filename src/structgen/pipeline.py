@@ -73,6 +73,7 @@ def run(
     do_optimize: bool = True,
     backend: str | None = None,
     spec_override: Any = None,
+    optimize_options: Any = None,
 ) -> RunBundle:
     cfg = load_config().get("run", {})
     root = Path(out_root or cfg.get("root", "runs"))
@@ -172,7 +173,13 @@ def run(
             emit("optimize", "start")
             with timer.stage("optimize"):
                 try:
-                    optimize_result = optimize_simp(spec, analysis, out, mass_total_g=build_res.mass_g)
+                    optimize_result = optimize_simp(
+                        spec,
+                        analysis,
+                        out,
+                        mass_total_g=build_res.mass_g,
+                        boundary=optimize_options,
+                    )
                     emit("optimize", "ok", f"质量 {optimize_result['mass_reduction_pct']:.1f}%↓")
                 except Exception as exc:  # noqa: BLE001
                     optimize_result = optimize_heuristic(spec, analysis, mass_total_g=build_res.mass_g)

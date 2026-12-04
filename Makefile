@@ -12,6 +12,7 @@ run:
 	python -m structgen run "做一张 1.2 米长、0.6 米深、承重 30 公斤、四条腿、极简风原木餐桌"
 
 serve:
+	@test -f web/dist/index.html || (cd web && npm install && npm run build)
 	python -m structgen serve --reload
 
 web:

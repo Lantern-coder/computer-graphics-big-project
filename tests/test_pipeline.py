@@ -70,8 +70,8 @@ def test_pipeline_with_optimize(tmp_path, interp):
         assert opt["mass_reduction_pct"] >= 20.0
         assert opt["deflection_change_pct"] <= 10.0
         assert opt["passes_mass"] and opt["passes_deflection"]
-        # 优化件网格必须能导出，且尺寸对齐面板域
-        stl = Path(opt["optimized_stl"])
+        # 面板诊断文件保持原边界；默认优化件另存为完整装配。
+        stl = Path(opt["optimized_panel_stl"])
         assert stl.exists() and stl.stat().st_size > 10_000
         a, b = opt["domain_mm"]
         import trimesh
@@ -82,3 +82,8 @@ def test_pipeline_with_optimize(tmp_path, interp):
         assert abs((bounds[1][1] - bounds[0][1]) - b) < max(2.0, b * 0.02)
         assert abs(bounds[0][2]) < 0.5
         assert abs((bounds[1][2] - bounds[0][2]) - opt["thickness_after_mm"]) < 1.0
+
+        assembly = trimesh.load(Path(opt["optimized_stl"]))
+        assert assembly.bounds[0][2] == pytest.approx(0, abs=0.5)
+        assert assembly.is_watertight
+        assert opt["assembly_self_intersections"] == 0
