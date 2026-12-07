@@ -2,6 +2,14 @@
 
 按里程碑标签归档，每次合并到 `main` 追加一条。
 
+## v0.3.2 — 品牌更名「承语」（2026-12-07）
+
+### 变更
+
+- **产品名 WoodFlow → 承语**：页面标题、顶部品牌位、图纸水印统一改为「承语 / STRUCTGEN」；`WOODFLOW / STRUCTURAL DRAWING` 改为 `STRUCTGEN / STRUCTURAL DRAWING`；浏览器标签页跟随模型标题显示「原木置物架 · 承语」；README 首行改为「承语 StructGen」
+- **只改显示层**：Python 包名 `structgen`、启动命令 `python -m structgen serve`、着色器缓存键（`woodflow-wood-v1`、`woodflow-stress-v3`）与示例图文件名 `ui-woodflow.jpg` 均保持不变，组员已有的命令、书签与图片链接不受影响
+- 历史变更记录里的 WoodFlow 保留原文，不改写当时的命名
+
 ## v0.3.1 — 3D 概念优化入口（2026-12-03）
 
 ### 新增
