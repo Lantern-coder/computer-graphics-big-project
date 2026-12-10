@@ -2,12 +2,21 @@
 
 按里程碑标签归档，每次合并到 `main` 追加一条。
 
+## v0.3.3 — 视觉收口与验收材料（2026-12-10）
+
+### 变更
+
+- **品牌残留清理**：logo 由 WoodFlow 的 `W` 折线改为「横梁 + 下压载荷」母题（页内 SVG 与 favicon 同步）；顶栏与对话气泡头像由 `W` 改为 `承`；图纸图号前缀 `WF-` 改为 `SG-`
+- **界面主图重拍**：新增 `docs/assets/ui-chengyu.jpg`（1920×1080，承语品牌 + 3D 概念密度体 + X-Ray 开启态），替换旧 `ui-woodflow.jpg`；README 与报告同步引用
+- **X-Ray 对比图**：新增 `docs/assets/xray-palettes.jpg`，同一视角下纯密度体与三组传递函数（密度青蓝 / 热力橙红 / 木色琥珀）叠加半透明木壳的四联对比
+- **报告补写**：新增 3.11 体渲染与 X-Ray 实现说明、4.4 实拍与口径；第 2 章插入界面主图；环境自检由 21/21 更正为 22/22
+
 ## v0.3.2 — 品牌更名「承语」（2026-12-07）
 
 ### 变更
 
 - **产品名 WoodFlow → 承语**：页面标题、顶部品牌位、图纸水印统一改为「承语 / STRUCTGEN」；`WOODFLOW / STRUCTURAL DRAWING` 改为 `STRUCTGEN / STRUCTURAL DRAWING`；浏览器标签页跟随模型标题显示「原木置物架 · 承语」；README 首行改为「承语 StructGen」
-- **只改显示层**：Python 包名 `structgen`、启动命令 `python -m structgen serve`、着色器缓存键（`woodflow-wood-v1`、`woodflow-stress-v3`）与示例图文件名 `ui-woodflow.jpg` 均保持不变，组员已有的命令、书签与图片链接不受影响
+- **只改显示层**：Python 包名 `structgen`、启动命令 `python -m structgen serve`、着色器缓存键（`woodflow-wood-v1`、`woodflow-stress-v3`）均保持不变，组员已有的命令与书签不受影响
 - 历史变更记录里的 WoodFlow 保留原文，不改写当时的命名
 
 ## v0.3.1 — 3D 概念优化入口（2026-12-03）

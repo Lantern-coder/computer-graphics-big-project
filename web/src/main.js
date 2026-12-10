@@ -1189,8 +1189,8 @@ function updateBlueprintSheet() {
   if (el.bpDims) el.bpDims.textContent = `${Math.round(size.x)} × ${Math.round(size.z)} × ${Math.round(size.y)}`;
   if (el.bpTitle) el.bpTitle.textContent = showingOptimized ? "2.5D 面板 · 拓扑优化" : "承重结构 · 原模型";
   if (el.bpNumber) {
-    const number = String(currentRunId || "WF").replace(/[^0-9A-Za-z]/g, "").slice(-10) || "WF";
-    el.bpNumber.textContent = `WF-${number}`;
+    const number = String(currentRunId || "SG").replace(/[^0-9A-Za-z]/g, "").slice(-10) || "SG";
+    el.bpNumber.textContent = `SG-${number}`;
   }
   if (el.bpDate) el.bpDate.textContent = new Date().toISOString().slice(0, 10);
 }
@@ -2943,7 +2943,7 @@ function bubble(text, cls = "bot") {
   if (!classes.includes("step")) {
     const avatar = document.createElement("div");
     avatar.className = "msg-avatar";
-    avatar.textContent = classes.includes("user") ? "你" : "W";
+    avatar.textContent = classes.includes("user") ? "你" : "承";
     row.appendChild(avatar);
   }
   const msg = document.createElement("div");
