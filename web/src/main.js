@@ -3123,7 +3123,7 @@ function renderHeading(data) {
   const material = MATERIAL_LABELS[p.material] || "原木";
   el.modelTitle.textContent = `${material}${type}`;
   updateSubtitle();
-  document.title = `${el.modelTitle.textContent} · WoodFlow`;
+  document.title = `${el.modelTitle.textContent} · 承语`;
 }
 
 function updateLegend() {

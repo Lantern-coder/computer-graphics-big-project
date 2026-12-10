@@ -1,4 +1,4 @@
-# structgen · 说一句，长出一个承重结构
+# 承语 StructGen · 说一句，长出一个承重结构
 
 > 计算机图形学（2026 秋）期末大项目
 > 方向：LLM 对话式参数化 CAD（主题 1）× 个性化结构设计 / 拓扑优化（主题 2）
@@ -67,7 +67,7 @@ Windows 也可以用 `.\scripts\dev.ps1 -BuildFront`，它会构建前端并启�
 
 组员/助教从零运行、常见问题与验收清单：见 `docs/run-guide.md`。
 
-![WoodFlow 三栏工作台：左对话、中 3D 视口、右参数与代码、底部指标](docs/assets/ui-woodflow.jpg)
+![承语三栏工作台：左对话、中 3D 视口、右参数与代码、底部指标](docs/assets/ui-woodflow.jpg)
 
 **第一次生成会慢（20–50 秒）**，那是 cadquery/OCCT 首次加载；之后每次 10–18 秒。演示前先随便生成一条预热。
 
@@ -96,7 +96,7 @@ Windows 也可以用 `.\scripts\dev.ps1 -BuildFront`，它会构建前端并启�
 ```
 src/structgen/   schema(参数契约) llm(解析/修复) geometry(模板/代码/校验) sandbox(受限执行)
                  analysis(梁-板/云图) optimize(SIMP) render api pipeline cli
-web/             Vite + three.js：WoodFlow 三栏工作台（对话 / 3D 视口 / 参数+代码）
+web/             Vite + three.js：承语三栏工作台（对话 / 3D 视口 / 参数+代码）
 tests/           schema / parser / analysis / sandbox / pipeline / geometry / API
 eval/            22 条提示词 + 成功率/时延统计
 scripts/         verify_env / dev / rollback / secret_check
@@ -121,7 +121,7 @@ configs/         默认配置、材料库、提示词版本
 | 优化过程回放 + 边界/载荷叠加 | ✅ 7 帧密度快照、滑块/播放、设计域线框 + 支承线/角点 + 载荷箭头 | `optimize/density_hist.bin/.json`、工具条「优化过程」 |
 | 重建二次校核 + 最小特征 | ✅ 等值线二值面板独立 2D 校核（默认 15% 容差）；6 mm 开运算 + 可打印性指标 | `report.optimize.reanalysis_*`、`mesh_min_feature_*` |
 | 22 条评测（LLM 模式 v4-flash，含优化） | ✅ match 100%、一次/三轮内 100%、平均面板减重 37.0%、p50 13.9s | `eval/report/summary.md` |
-| 界面同屏 | ✅ WoodFlow 三栏：对话 / 3D 视口 / 参数+代码 / 底部指标；模型库、原模型无应力场提示、原模型 ↔ 2.5D 面板 ↔ 3D 概念切换 | `web/` |
+| 界面同屏 | ✅ 承语三栏：对话 / 3D 视口 / 参数+代码 / 底部指标；模型库、原模型无应力场提示、原模型 ↔ 2.5D 面板 ↔ 3D 概念切换 | `web/` |
 | P1 约束式微调（保持载荷） | ✅ 腿 40→30 mm，`report.modify` 可溯源 | `/api/modify`、界面「微调」 |
 | P1 参数卡直接编辑 | ✅ 数值/下拉项直接改，提交后另存新 run；`report.param_edit` 记录逐字段前后值 | `/api/runs/{id}/params`、右栏「编辑参数」 |
 | P1 材质与光照 | ✅ 原木 / 金属 / 树脂 + 阴影 | 工具条「外观」 |
