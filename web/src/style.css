@@ -661,6 +661,15 @@ svg polygon { fill: currentColor; stroke: none; }
 }
 .volume-meta { margin-top: 8px; padding-top: 7px; border-top: 1px solid #1d3049; line-height: 1.45; color: #7188a4; font-size: 9.5px; }
 
+@media (max-width: 1600px) {
+  .stage-toolbar {
+    left: 10px; right: 10px; transform: none;
+    width: auto; max-width: none; overflow-x: auto;
+    justify-content: flex-start;
+  }
+  .stage-toolbar button { flex: 0 0 auto; }
+}
+
 @media (max-width: 900px) {
   .stage-toolbar {
     left: 10px; right: 10px; transform: none;
