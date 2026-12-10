@@ -1,6 +1,6 @@
 # 组员运行说明
 
-> 适用版本：`release/v0.3.1`（PR #24）  
+> 适用版本：`main`（v0.3.3，含 PR #25 品牌更名与 PR #26 验收材料收口）  
 > 已验证环境：Windows 11 + conda `computer-graphics-big-project`（Python 3.11.18）+ Node.js 22.23.2 + npm 10.9.8  
 > 干净的 GitHub 克隆已按本说明跑通：`verify_env 22/22` → `npm ci && npm run build` → `python -m structgen serve` → 首页加载最新构建。
 
@@ -14,8 +14,8 @@
 
 - 完整源码
 - 已构建的 `web/dist`（不需要再装 Node）
-- 一条置物架示例 run（可直接看 3D / X-Ray）
-- `docs/demo.mp4`、`docs/report.md` 等交付材料
+- 两条示例 run：置物架（含 3D 密度体，可直接看 X-Ray）与 1.2 米原木餐桌（含 2.5D 面板对比）
+- `docs/demo.mp4`（2:46 字幕版）、`docs/report.md` 等交付材料
 
 解压后只需要 Python 环境：
 
@@ -31,7 +31,7 @@ python -m structgen serve
 ### 方式 B：从 GitHub 源码跑（需要 Node.js）
 
 ```bash
-git clone -b release/v0.3.1 git@github.com:Lantern-coder/computer-graphics-big-project.git
+git clone git@github.com:Lantern-coder/computer-graphics-big-project.git
 cd computer-graphics-big-project
 
 conda env create -f environment.yml
@@ -46,7 +46,7 @@ cd ..
 python -m structgen serve
 ```
 
-> PR #24 合并后，`git clone` 默认的 `main` 就是同一版本，不需要再加 `-b release/v0.3.1`。
+> 默认 `main` 就是最新版本，无需切换分支；`release/*` 是历史上给组员的快照分支。
 
 Windows 也可以直接用现成脚本：
 
@@ -157,6 +157,7 @@ http://127.0.0.1:8000/?run=20261130-150104-%E5%81%9A%E4%B8%80%E4%B8%AA-0-8-%E7%B
 - `web/`：Three.js 前端源码和已构建的 `dist/`
 - `docs/`：报告、演示视频、字幕、打印指南
 - `runs/20261130-150104-...`：置物架示例 run，含 3D 密度体，方便直接演示 X-Ray
+- `runs/20261210-203732-...`：1.2 米原木餐桌示例 run，含 2.5D 面板对比，对应演示视频里的那张桌子
 - `.env.example`：LLM 配置模板（不含真实 key）
 
 如果只需要代码仓库，不需要压缩包，按上面的“方式 B”走即可。
