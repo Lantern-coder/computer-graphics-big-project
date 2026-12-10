@@ -41,3 +41,6 @@ web/dist/
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# 交接压缩包输出目录（本地打包用）
+release/
