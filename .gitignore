@@ -44,3 +44,13 @@ desktop.ini
 
 # 交接压缩包输出目录（本地打包用）
 release/
+
+# ---- 本地验收材料（含个人信息，不入库）----
+# 仓库内使用 docs/assets/acceptance-wall.*（署名已脱敏）
+/计算机图形学实验报告*.docx
+/CG26*.pptx
+/_*_deck.json
+/验收图墙.*
+/docs/image.png
+/docs/image-1.png
+/docs/demo_cabinet_short.mp4
