@@ -34,6 +34,7 @@ data/
 # ---- 前端 ----
 web/node_modules/
 web/dist/
+web/_shot*.mjs
 
 # ---- 编辑器/系统 ----
 .vscode/
